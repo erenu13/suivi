@@ -1,0 +1,1154 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2f6fed">
+<title>Suivi diabète</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f2f5fb;color:#1c2333;padding-bottom:76px}
+header{background:#2f6fed;color:#fff;padding:14px 16px;font-weight:700;font-size:18px;position:sticky;top:0;z-index:5}
+main{padding:12px;max-width:640px;margin:0 auto}
+.card{background:#fff;border-radius:14px;padding:14px;margin-bottom:12px;box-shadow:0 1px 4px rgba(0,0,0,.08)}
+.card h3{margin:0 0 8px;font-size:16px}
+.muted{color:#6b7488;font-size:13px}
+.big{font-size:20px;font-weight:700}
+button{font:inherit;border:0;border-radius:10px;padding:10px 14px;background:#2f6fed;color:#fff;cursor:pointer;margin:4px 4px 0 0}
+button.sec{background:#e5ebf8;color:#1c2333}
+button.danger{background:#d93a3a}
+button.small{padding:5px 9px;font-size:13px}
+nav{position:fixed;bottom:0;left:0;right:0;background:#fff;display:flex;border-top:1px solid #dde3f0;padding-bottom:env(safe-area-inset-bottom);z-index:6}
+nav button{flex:1;background:none;color:#6b7488;border-radius:0;margin:0;padding:10px 2px;font-size:12px}
+nav button.on{color:#2f6fed;font-weight:700}
+nav span{display:block;font-size:20px}
+.alert{border-left:6px solid #aaa;padding:8px 10px;border-radius:8px;background:#fff;margin-bottom:8px;box-shadow:0 1px 3px rgba(0,0,0,.07)}
+.alert.red{border-color:#d93a3a;background:#fdeeee}
+.alert.orange{border-color:#f09a1a;background:#fff6e6}
+.alert.green{border-color:#2aa65a}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #eef1f7}
+.row:last-child{border-bottom:0}
+.pill{display:inline-block;background:#e5ebf8;border-radius:20px;padding:3px 10px;margin:2px 4px 2px 0;font-size:13px}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:3px}
+.cal .h{text-align:center;font-size:12px;color:#6b7488}
+.cal .d{background:#fff;border-radius:8px;min-height:50px;padding:3px;font-size:13px;cursor:pointer;border:2px solid transparent;position:relative}
+.cal .d.today{border-color:#2f6fed}
+.cal .d.sel{background:#dce6fd}
+.cal .d.ill{background:#fdeeee}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:2px}
+label{display:block;font-size:13px;margin:8px 0 2px;color:#444}
+input,select,textarea{width:100%;font:inherit;padding:9px;border:1px solid #c9d1e3;border-radius:8px;background:#fff}
+input[type=checkbox]{width:auto}
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:flex-end;justify-content:center;z-index:20}
+#modal .box{background:#fff;width:100%;max-width:640px;max-height:90vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px}
+#lock{position:fixed;inset:0;background:#2f6fed;color:#fff;display:none;flex-direction:column;align-items:center;justify-content:center;z-index:50;padding:20px;text-align:center}
+#lock input{max-width:220px;text-align:center;font-size:24px}
+.photos img{width:90px;height:90px;object-fit:cover;border-radius:8px;margin:3px;cursor:pointer}
+.bar{height:8px;border-radius:5px;background:#e5ebf8;overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:#2aa65a}
+</style>
+</head>
+<body>
+<div id="lock"></div>
+<header id="title">Suivi diabète</header>
+<main id="app"></main>
+<nav id="nav"></nav>
+<div id="modal"><div class="box" id="mbox"></div></div>
+
+<script>
+"use strict";
+var KEY = "diab_v1";
+var DAY = 86400000, HOUR = 3600000;
+
+/* ---------- Données ---------- */
+function def() {
+  return {
+    child: "",
+    pin: null,
+    cath: { every: 3, sites: ["Jambe droite", "Dos gauche", "Cuisse droite", "Jambe gauche", "Dos droit", "Cuisse gauche"], hist: [] },
+    res: { every: 3, hist: [] },
+    sensor: { life: 7, emla: 60, lead: 2, hist: [] },
+    ins: [],
+    days: {},
+    ill: [],
+    appts: [],
+    reminders: [],
+    orkynLead: 21,
+    stock: {
+      alertH: 48,
+      items: {
+        cath: { qty: 0, asOf: 0 },
+        res: { qty: 0, asOf: 0 },
+        sens: { qty: 0, asOf: 0 }
+      },
+      deliv: []
+    },
+    checks: [
+      { id: "chk-diabtologue", u: 0, name: "Diabétologue", freq: 3, last: null },
+      { id: "chk-dentiste", u: 0, name: "Dentiste", freq: 12, last: null },
+      { id: "chk-ophtalmologue", u: 0, name: "Ophtalmologue", freq: 12, last: null },
+      { id: "chk-bilansanguinannuel", u: 0, name: "Bilan sanguin annuel", freq: 12, last: null },
+      { id: "chk-podologuepieds", u: 0, name: "Podologue / pieds", freq: 12, last: null }
+    ],
+    memo: [],
+    tomb: {},
+    known: [],
+    cfgU: 0
+  };
+}
+var S = load();
+function load() {
+  var d = def();
+  try {
+    var r = JSON.parse(localStorage.getItem(KEY));
+    if (r) { for (var k in r) d[k] = r[k]; }
+  } catch (e) {}
+  return d;
+}
+function save() {
+  stamp(); markDirty();
+  persist();
+}
+function persist() {
+  try { localStorage.setItem(KEY, JSON.stringify(S)); }
+  catch (e) { alert("Impossible d'enregistrer (stockage plein ?). Fais une sauvegarde."); }
+}
+
+/* ---------- Photos (IndexedDB) ---------- */
+var DB = null;
+function openDB(cb) {
+  if (!window.indexedDB) { cb(); return; }
+  var rq = indexedDB.open("diab_photos", 1);
+  rq.onupgradeneeded = function () { rq.result.createObjectStore("p", { keyPath: "id" }); };
+  rq.onsuccess = function () { DB = rq.result; cb(); };
+  rq.onerror = function () { cb(); };
+}
+function photoAll(cb) {
+  if (!DB) { cb([]); return; }
+  var rq = DB.transaction("p").objectStore("p").getAll();
+  rq.onsuccess = function () { cb(rq.result || []); };
+  rq.onerror = function () { cb([]); };
+}
+function photoPut(o, cb) {
+  if (!DB) { alert("Photos non disponibles sur ce navigateur."); return; }
+  var tx = DB.transaction("p", "readwrite");
+  tx.objectStore("p").put(o);
+  tx.oncomplete = cb;
+}
+function photoDel(id, cb) {
+  var tx = DB.transaction("p", "readwrite");
+  tx.objectStore("p").delete(id);
+  tx.oncomplete = cb;
+}
+
+/* ---------- Utilitaires ---------- */
+function $(s) { return document.querySelector(s); }
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+  });
+}
+function p2(n) { return (n < 10 ? "0" : "") + n; }
+function ymd(d) { return d.getFullYear() + "-" + p2(d.getMonth() + 1) + "-" + p2(d.getDate()); }
+function parseYmd(s) { var a = s.split("-"); return new Date(+a[0], +a[1] - 1, +a[2]); }
+function toInput(ts) {
+  var d = new Date(ts);
+  return ymd(d) + "T" + p2(d.getHours()) + ":" + p2(d.getMinutes());
+}
+function fromInput(v) { return new Date(v).getTime(); }
+var MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+var JOURS = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
+function fmtDT(ts) {
+  var d = new Date(ts);
+  return JOURS[d.getDay()] + " " + d.getDate() + " " + MOIS[d.getMonth()].slice(0, 4) + (MOIS[d.getMonth()].length > 4 ? "." : "") + " à " + p2(d.getHours()) + "h" + p2(d.getMinutes());
+}
+function fmtD(s) {
+  var d = typeof s === "string" ? parseYmd(s) : new Date(s);
+  return JOURS[d.getDay()] + " " + d.getDate() + " " + MOIS[d.getMonth()] + " " + d.getFullYear();
+}
+function rel(ms) {
+  var a = Math.abs(ms), m = Math.round(a / 60000);
+  var t;
+  if (m < 60) t = m + " min";
+  else if (m < 2880) t = Math.floor(m / 60) + " h " + p2(m % 60);
+  else t = Math.round(a / DAY) + " jours";
+  return t;
+}
+function last(arr) { return arr.length ? arr[arr.length - 1] : null; }
+function sortHist(arr) { arr.sort(function (a, b) { return a.ts - b.ts; }); }
+
+/* ---------- Logique cycles ---------- */
+function nextSite() {
+  var l = last(S.cath.hist), sites = S.cath.sites;
+  if (!sites.length) return "";
+  if (!l) return sites[0];
+  var i = sites.indexOf(l.site);
+  return sites[(i + 1) % sites.length];
+}
+function cathDue() { var l = last(S.cath.hist); return l ? l.ts + S.cath.every * DAY : null; }
+function sensorEnd() { var l = last(S.sensor.hist); return l ? l.ts + S.sensor.life * DAY : null; }
+function sensorPlanned() { var e = sensorEnd(); return e ? e - S.sensor.lead * HOUR : null; }
+function sensorEmla() { var p = sensorPlanned(); return p ? p - S.sensor.emla * 60000 : null; }
+
+/* ---------- Stock ---------- */
+var SK = { cath: "Cathéters Mio Advance", res: "Réservoirs", sens: "Capteurs" };
+function histOf(k) { return k === "cath" ? S.cath.hist : k === "res" ? S.res.hist : S.sensor.hist; }
+function everyOf(k) { return k === "cath" ? S.cath.every : k === "res" ? S.res.every : S.sensor.life; }
+function remaining(k) {
+  var it = S.stock.items[k], used = 0;
+  histOf(k).forEach(function (h) { if (h.ts > it.asOf) used++; });
+  return it.qty - used;
+}
+function runout(k) {
+  var every = everyOf(k) * DAY, l = last(histOf(k)), now = Date.now();
+  var rem = Math.max(remaining(k), 0);
+  var end = (l ? l.ts + every : now) + rem * every;
+  var ds = S.stock.deliv.filter(function (d) { return d.item === k && !d.done; });
+  ds.sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+  for (var i = 0; i < ds.length; i++) {
+    var dt = parseYmd(ds[i].date).getTime() + 8 * HOUR;
+    if (dt <= end) end += ds[i].qty * every; else break;
+  }
+  return end;
+}
+function stockLevel(k) {
+  var left = runout(k) - Date.now(), a = S.stock.alertH * HOUR;
+  if (left <= a) return "red";
+  if (left <= a * 2) return "orange";
+  return "green";
+}
+
+/* ---------- Suivis ---------- */
+function checkInfo(c) {
+  if (!c.last) return { lvl: "", txt: "Jamais renseigné" };
+  var days = (Date.now() - parseYmd(c.last).getTime()) / DAY;
+  var months = days / 30.44, txt;
+  if (days < 60) txt = "il y a " + Math.floor(days) + " jours";
+  else txt = "il y a " + Math.floor(months) + " mois";
+  var r = months / c.freq, lvl = r >= 1 ? "red" : r >= 0.8 ? "orange" : "green";
+  return { lvl: lvl, txt: txt };
+}
+
+/* ---------- Alertes ---------- */
+function alerts() {
+  var out = [], now = Date.now(), t;
+  t = sensorEmla();
+  if (t) {
+    var p = sensorPlanned(), e = sensorEnd();
+    if (now >= e) out.push(["red", "⚠️ Capteur en fin de vie depuis " + rel(now - e) + " : à remplacer."]);
+    else if (now >= p) out.push(["red", "🔄 Pose du nouveau capteur maintenant (fin de vie à " + fmtDT(e) + ")."]);
+    else if (now >= t) out.push(["orange", "🧴 Mettre la crème EMLA maintenant, pose à " + fmtDT(p) + "."]);
+    else if (t - now < 12 * HOUR) out.push(["orange", "EMLA dans " + rel(t - now) + " (" + fmtDT(t) + ")."]);
+  }
+  var cd = cathDue();
+  if (cd) {
+    if (now >= cd) out.push(["red", "💉 Changement de cathéter à faire (prévu " + fmtDT(cd) + "). Site proposé : " + nextSite() + "."]);
+    else if (cd - now < 12 * HOUR) out.push(["orange", "Cathéter à changer dans " + rel(cd - now) + ". Site proposé : " + nextSite() + "."]);
+  }
+  ["cath", "res", "sens"].forEach(function (k) {
+    var lv = stockLevel(k);
+    if (lv !== "green") {
+      var left = runout(k) - now;
+      out.push([lv, "📦 " + SK[k] + " : rupture " + (left < 0 ? "déjà atteinte" : "dans " + rel(left)) + (lv === "red" ? " → commander (livraison 48 h)." : ".")]);
+    }
+  });
+  S.checks.forEach(function (c) {
+    var i = checkInfo(c);
+    if (i.lvl === "red") out.push(["red", "🩺 " + c.name + " : à prendre (" + i.txt + ")."]);
+    else if (i.lvl === "orange") out.push(["orange", "🩺 " + c.name + " : bientôt (" + i.txt + ")."]);
+  });
+  var today = ymd(new Date());
+  S.reminders.forEach(function (r) {
+    if (!r.done && r.date <= today) out.push(["red", "📞 " + r.text]);
+  });
+  return out;
+}
+
+/* ---------- Modale ---------- */
+function openModal(html) { $("#mbox").innerHTML = html; $("#modal").style.display = "flex"; }
+function closeModal() { $("#modal").style.display = "none"; $("#mbox").innerHTML = ""; }
+var FORM_CB = null;
+function form(title, fields, cb, okLabel) {
+  var h = "<h3>" + esc(title) + "</h3>";
+  fields.forEach(function (f) {
+    var id = "f_" + f.k, v = f.v == null ? "" : f.v;
+    if (f.t === "check") {
+      h += '<label><input type="checkbox" id="' + id + '"' + (v ? " checked" : "") + "> " + esc(f.l) + "</label>";
+      return;
+    }
+    h += "<label>" + esc(f.l) + "</label>";
+    if (f.t === "select") {
+      h += '<select id="' + id + '">';
+      f.o.forEach(function (o) {
+        var ov = Array.isArray(o) ? o[0] : o, ol = Array.isArray(o) ? o[1] : o;
+        h += '<option value="' + esc(ov) + '"' + (ov === v ? " selected" : "") + ">" + esc(ol) + "</option>";
+      });
+      h += "</select>";
+    } else if (f.t === "textarea") {
+      h += '<textarea id="' + id + '" rows="4">' + esc(v) + "</textarea>";
+    } else {
+      h += '<input id="' + id + '" type="' + (f.t || "text") + '" value="' + esc(v) + '"' + (f.step ? ' step="' + f.step + '"' : "") + ">";
+    }
+  });
+  h += '<div style="margin-top:12px"><button onclick="formOk()">' + (okLabel || "Enregistrer") + '</button><button class="sec" onclick="closeModal()">Annuler</button></div>';
+  FORM_CB = { fields: fields, cb: cb };
+  openModal(h);
+}
+function formOk() {
+  var vals = {};
+  FORM_CB.fields.forEach(function (f) {
+    var el = $("#f_" + f.k);
+    vals[f.k] = f.t === "check" ? el.checked : el.value;
+  });
+  var r = FORM_CB.cb(vals);
+  if (r !== false) { closeModal(); render(); }
+}
+function confirmDo(msg, fn) { if (confirm(msg)) { fn(); save(); render(); } }
+
+/* ---------- Navigation ---------- */
+var TAB = "home";
+var SELDAY = ymd(new Date());
+var CALM = new Date(); CALM.setDate(1);
+var TABS = [["home", "🏠", "Accueil"], ["agenda", "📅", "Agenda"], ["stock", "📦", "Stock"], ["suivis", "✅", "Suivis"], ["plus", "⚙️", "Plus"]];
+function go(t) { TAB = t; render(); window.scrollTo(0, 0); }
+function render() {
+  $("#nav").innerHTML = TABS.map(function (t) {
+    return '<button class="' + (t[0] === TAB ? "on" : "") + '" onclick="go(\'' + t[0] + '\')"><span>' + t[1] + "</span>" + t[2] + "</button>";
+  }).join("");
+  hdr();
+  if (TAB === "home") renderHome();
+  else if (TAB === "agenda") renderAgenda();
+  else if (TAB === "stock") renderStock();
+  else if (TAB === "suivis") renderSuivis();
+  else renderPlus();
+}
+
+/* ---------- Accueil ---------- */
+function renderHome() {
+  var h = "", now = Date.now();
+  var al = alerts();
+  if (al.length) {
+    h += "<h3>À faire / alertes</h3>";
+    al.forEach(function (a) { h += '<div class="alert ' + a[0] + '">' + esc(a[1]) + "</div>"; });
+  } else {
+    h += '<div class="alert green">✅ Rien d\'urgent.</div>';
+  }
+  var lc = last(S.cath.hist), cd = cathDue();
+  h += '<div class="card"><h3>💉 Cathéter Mio Advance</h3>';
+  if (lc) {
+    h += "<div>Dernier changement : <b>" + fmtDT(lc.ts) + "</b><br>Site : <b>" + esc(lc.site) + "</b></div>";
+    h += '<div class="big" style="margin-top:6px">Prochain : ' + fmtDT(cd) + "</div>";
+    h += '<div class="muted">' + (cd > now ? "dans " + rel(cd - now) : "en retard de " + rel(now - cd)) + "</div>";
+  } else h += '<div class="muted">Aucun changement enregistré.</div>';
+  h += "<div>Site proposé pour le prochain : <b>" + esc(nextSite()) + "</b></div>";
+  h += '<button onclick="changeCath()">Changer le cathéter</button><button class="sec" onclick="changeRes()">Changer le réservoir seul</button></div>';
+
+  var lr = last(S.res.hist);
+  h += '<div class="card"><h3>🧪 Réservoir</h3>' + (lr ? "Dernier changement : <b>" + fmtDT(lr.ts) + "</b>" : '<span class="muted">Aucun changement enregistré.</span>') + '<div class="muted">Le réservoir ne relance pas le cycle du cathéter.</div></div>';
+
+  var ls = last(S.sensor.hist);
+  h += '<div class="card"><h3>📡 Capteur</h3>';
+  if (ls) {
+    var e = sensorEnd(), p = sensorPlanned(), em = sensorEmla();
+    h += "Posé le <b>" + fmtDT(ls.ts) + "</b>";
+    h += '<div class="big" style="margin-top:6px">Fin de vie : ' + fmtDT(e) + "</div>";
+    h += '<div class="muted">' + (e > now ? "dans " + rel(e - now) : "dépassée de " + rel(now - e)) + "</div>";
+    var pct = Math.min(100, Math.max(0, (now - ls.ts) / (e - ls.ts) * 100));
+    h += '<div class="bar"><i style="width:' + pct + '%"></i></div>';
+    h += '<div style="margin-top:8px">🧴 EMLA : <b>' + fmtDT(em) + "</b><br>🔄 Pose du nouveau : <b>" + fmtDT(p) + "</b></div>";
+  } else h += '<div class="muted">Aucun capteur enregistré.</div>';
+  h += '<button onclick="changeSensor()">Nouveau capteur posé</button></div>';
+
+  var up = upcomingAppts();
+  if (up.length) {
+    h += '<div class="card"><h3>🩺 Prochains rendez-vous</h3>';
+    up.forEach(function (a) { h += "<div>" + fmtD(a.date) + (a.time ? " " + esc(a.time) : "") + " – <b>" + esc(a.title) + "</b></div>"; });
+    h += "</div>";
+  }
+  $("#app").innerHTML = h;
+}
+function upcomingAppts() {
+  var t = ymd(new Date());
+  return S.appts.filter(function (a) { return a.date >= t; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; }).slice(0, 4);
+}
+
+/* ---------- Actions cycles ---------- */
+function siteOpts(cur) {
+  var o = S.cath.sites.slice();
+  return o;
+}
+function changeCath() {
+  form("Changement de cathéter", [
+    { k: "ts", l: "Date et heure", t: "datetime-local", v: toInput(Date.now()) },
+    { k: "site", l: "Site", t: "select", o: siteOpts(), v: nextSite() },
+    { k: "unpl", l: "Changement imprévu (décollé, douleur, dysfonctionnement…)", t: "check", v: false },
+    { k: "res", l: "Réservoir changé en même temps", t: "check", v: true },
+    { k: "note", l: "Note (rougeur, saignement…)", t: "text" }
+  ], function (v) {
+    var ts = fromInput(v.ts);
+    if (isNaN(ts)) { alert("Date invalide"); return false; }
+    S.cath.hist.push({ ts: ts, site: v.site, unplanned: v.unpl, note: v.note });
+    sortHist(S.cath.hist);
+    if (v.res) { S.res.hist.push({ ts: ts }); sortHist(S.res.hist); }
+    save();
+  });
+}
+function changeRes() {
+  form("Changement de réservoir seul", [
+    { k: "ts", l: "Date et heure", t: "datetime-local", v: toInput(Date.now()) }
+  ], function (v) {
+    var ts = fromInput(v.ts);
+    if (isNaN(ts)) { alert("Date invalide"); return false; }
+    S.res.hist.push({ ts: ts }); sortHist(S.res.hist); save();
+  });
+}
+function changeSensor() {
+  form("Nouveau capteur posé", [
+    { k: "ts", l: "Date et heure de pose", t: "datetime-local", v: toInput(Date.now()) },
+    { k: "unpl", l: "Changement imprévu (arraché, dysfonctionnement)", t: "check", v: false },
+    { k: "note", l: "Note", t: "text" }
+  ], function (v) {
+    var ts = fromInput(v.ts);
+    if (isNaN(ts)) { alert("Date invalide"); return false; }
+    S.sensor.hist.push({ ts: ts, unplanned: v.unpl, note: v.note });
+    sortHist(S.sensor.hist); save();
+  });
+}
+
+/* ---------- Agenda ---------- */
+var PHOTOS = [];
+function renderAgenda() {
+  photoAll(function (all) { PHOTOS = all; drawAgenda(); });
+}
+function dayEvents(ds) {
+  var a = parseYmd(ds).getTime(), b = a + DAY, ev = [];
+  S.cath.hist.forEach(function (h) { if (h.ts >= a && h.ts < b) ev.push({ k: "cath", ts: h.ts, txt: "Cathéter changé : " + h.site + (h.unplanned ? " (imprévu)" : "") + (h.note ? " – " + h.note : "") }); });
+  S.res.hist.forEach(function (h) { if (h.ts >= a && h.ts < b) ev.push({ k: "res", ts: h.ts, txt: "Réservoir changé" }); });
+  S.sensor.hist.forEach(function (h) { if (h.ts >= a && h.ts < b) ev.push({ k: "sens", ts: h.ts, txt: "Capteur posé" + (h.unplanned ? " (imprévu)" : "") + (h.note ? " – " + h.note : "") }); });
+  var cd = cathDue();
+  if (cd && cd >= a && cd < b && cd > Date.now()) ev.push({ k: "plan", ts: cd, txt: "Changement de cathéter prévu (site proposé : " + nextSite() + ")" });
+  var em = sensorEmla(), pp = sensorPlanned(), se = sensorEnd();
+  if (em && em >= a && em < b && em > Date.now()) ev.push({ k: "plan", ts: em, txt: "🧴 EMLA à mettre" });
+  if (pp && pp >= a && pp < b && pp > Date.now()) ev.push({ k: "plan", ts: pp, txt: "🔄 Pose du nouveau capteur" });
+  if (se && se >= a && se < b && se > Date.now()) ev.push({ k: "plan", ts: se, txt: "Fin de vie du capteur actuel" });
+  ev.sort(function (x, y) { return x.ts - y.ts; });
+  return ev;
+}
+function drawAgenda() {
+  var y = CALM.getFullYear(), m = CALM.getMonth();
+  var h = '<div class="card"><div class="row"><button class="sec small" onclick="calMove(-1)">◀</button><b>' + MOIS[m] + " " + y + '</b><button class="sec small" onclick="calMove(1)">▶</button></div><div class="cal">';
+  ["L", "M", "M", "J", "V", "S", "D"].forEach(function (x) { h += '<div class="h">' + x + "</div>"; });
+  var first = new Date(y, m, 1), off = (first.getDay() + 6) % 7, nd = new Date(y, m + 1, 0).getDate();
+  for (var i = 0; i < off; i++) h += "<div></div>";
+  var today = ymd(new Date());
+  for (var d = 1; d <= nd; d++) {
+    var ds = y + "-" + p2(m + 1) + "-" + p2(d);
+    var ev = dayEvents(ds), dots = "", cls = "d";
+    if (ds === today) cls += " today";
+    if (ds === SELDAY) cls += " sel";
+    if (activeIll(ds).length) cls += " ill";
+    if (ev.some(function (e) { return e.k === "cath"; })) dots += '<span class="dot" style="background:#2f6fed"></span>';
+    if (ev.some(function (e) { return e.k === "sens"; })) dots += '<span class="dot" style="background:#2aa65a"></span>';
+    if (ev.some(function (e) { return e.k === "plan"; })) dots += '<span class="dot" style="background:#f09a1a"></span>';
+    if (S.appts.some(function (a) { return a.date === ds; })) dots += '<span class="dot" style="background:#8e44ad"></span>';
+    var dd = S.days[ds];
+    if (dd && ((dd.note && dd.note.trim()) || (dd.tags && dd.tags.length))) dots += '<span class="dot" style="background:#888"></span>';
+    if (PHOTOS.some(function (p) { return p.day === ds; })) dots += "📷";
+    h += '<div class="' + cls + '" onclick="selDay(\'' + ds + '\')">' + d + "<br>" + dots + "</div>";
+  }
+  h += '</div><div class="muted" style="margin-top:6px"><span class="dot" style="background:#2f6fed"></span>cathéter <span class="dot" style="background:#2aa65a"></span>capteur <span class="dot" style="background:#f09a1a"></span>prévu <span class="dot" style="background:#8e44ad"></span>rdv <span class="dot" style="background:#888"></span>note</div></div>';
+  h += dayRecap(SELDAY);
+  $("#app").innerHTML = h;
+}
+function calMove(n) { CALM.setMonth(CALM.getMonth() + n); render(); }
+function selDay(ds) { SELDAY = ds; render(); }
+function activeIll(ds) {
+  return S.ill.filter(function (i) { return i.start <= ds && (!i.end || i.end >= ds); });
+}
+function siteAt(ds) {
+  var end = parseYmd(ds).getTime() + DAY - 1, r = null;
+  S.cath.hist.forEach(function (h) { if (h.ts <= end) r = h; });
+  return r;
+}
+function insAt(ds) {
+  var r = null;
+  S.ins.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; }).forEach(function (i) { if (i.date <= ds) r = i; });
+  return r;
+}
+function dayRecap(ds) {
+  var dd = S.days[ds] || { note: "", tags: [] };
+  var h = '<div class="card"><h3>' + fmtD(ds) + "</h3>";
+  var s = siteAt(ds);
+  h += "<div>💉 <b>Cathéter :</b> " + (s ? esc(s.site) + ' <span class="muted">(posé ' + fmtDT(s.ts) + ")</span>" : "non renseigné") + "</div>";
+  var ins = insAt(ds);
+  h += "<div>📊 <b>Ratios :</b> ";
+  if (ins) h += "matin " + esc(ins.m) + " · midi " + esc(ins.mi) + " · après-midi " + esc(ins.a) + " · soir " + esc(ins.s) + ' <span class="muted">(depuis le ' + fmtD(ins.date) + ")</span>";
+  else h += "non renseignés";
+  h += "</div>";
+  var ill = activeIll(ds);
+  if (ill.length) h += "<div>🤒 <b>Maladie :</b> " + ill.map(function (i) { return esc(i.name); }).join(", ") + "</div>";
+  S.appts.filter(function (a) { return a.date === ds; }).forEach(function (a) {
+    h += "<div>🩺 <b>RDV :</b> " + esc(a.title) + (a.time ? " à " + esc(a.time) : "") + (a.note ? " – " + esc(a.note) : "") + "</div>";
+  });
+  var ev = dayEvents(ds);
+  if (ev.length) {
+    h += "<div style='margin-top:6px'><b>Événements</b></div>";
+    ev.forEach(function (e) { h += "<div class='muted'>" + p2(new Date(e.ts).getHours()) + "h" + p2(new Date(e.ts).getMinutes()) + " – " + esc(e.txt) + "</div>"; });
+  }
+  h += "<div style='margin-top:8px'><b>Tags</b></div>";
+  (dd.tags || []).forEach(function (t, i) { h += '<span class="pill">' + esc(t) + ' <a href="#" onclick="rmTag(' + i + ');return false">✕</a></span>'; });
+  h += '<div><button class="sec small" onclick="addTag()">+ Tag</button> ';
+  ["🎂 Anniversaire", "🍰 Goûter", "⚽ Sport", "🎉 Fête"].forEach(function (t, i) { h += '<button class="sec small" onclick="quickTag(' + i + ')">' + t + "</button>"; });
+  h += "</div>";
+  h += '<label>Note du jour</label><textarea id="daynote" rows="4" onchange="saveNote()">' + esc(dd.note || "") + "</textarea>";
+  h += "<div style='margin-top:8px'><b>Photos</b></div><div class='photos'>";
+  PHOTOS.filter(function (p) { return p.day === ds; }).forEach(function (p) {
+    h += '<img src="' + p.data + '" onclick="viewPhoto(\'' + p.id + '\')">';
+  });
+  h += '</div><input type="file" id="pf" accept="image/*" style="display:none" onchange="addPhoto(this)"><button class="sec small" onclick="document.getElementById(\'pf\').click()">📷 Ajouter une photo</button>';
+  h += '<div style="margin-top:6px"><button class="small" onclick="addAppt(\'' + ds + '\')">+ RDV ce jour</button> <button class="sec small" onclick="changeCath()">Cathéter</button></div></div>';
+  return h;
+}
+var QT = ["🎂 Anniversaire", "🍰 Goûter", "⚽ Sport", "🎉 Fête"];
+function dayObj() { if (!S.days[SELDAY]) S.days[SELDAY] = { note: "", tags: [] }; return S.days[SELDAY]; }
+function saveNote() { dayObj().note = $("#daynote").value; save(); drawAgendaSoft(); }
+function drawAgendaSoft() { /* ne recharge pas pour ne pas perdre le focus */ }
+function addTag() {
+  form("Nouveau tag", [{ k: "t", l: "Tag (ex : sortie piscine, contrôle...)", t: "text" }], function (v) {
+    if (!v.t.trim()) return false;
+    dayObj().tags.push(v.t.trim()); save();
+  });
+}
+function quickTag(i) { var d = dayObj(); if (d.tags.indexOf(QT[i]) < 0) d.tags.push(QT[i]); save(); render(); }
+function rmTag(i) { dayObj().tags.splice(i, 1); save(); render(); }
+function addPhoto(inp) {
+  var f = inp.files && inp.files[0];
+  if (!f) return;
+  var img = new Image(), url = URL.createObjectURL(f), day = SELDAY;
+  img.onload = function () {
+    var max = 1000, sc = Math.min(1, max / Math.max(img.width, img.height));
+    var c = document.createElement("canvas");
+    c.width = Math.round(img.width * sc); c.height = Math.round(img.height * sc);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    URL.revokeObjectURL(url);
+    photoPut({ id: "p" + Date.now() + Math.random().toString(36).slice(2, 6), day: day, data: c.toDataURL("image/jpeg", 0.75) }, function () { render(); });
+  };
+  img.onerror = function () { alert("Image illisible."); };
+  img.src = url;
+}
+function viewPhoto(id) {
+  var p = PHOTOS.filter(function (x) { return x.id === id; })[0];
+  if (!p) return;
+  openModal('<img src="' + p.data + '" style="width:100%;border-radius:10px"><button class="danger" onclick="delPhoto(\'' + id + '\')">Supprimer</button><button class="sec" onclick="closeModal()">Fermer</button>');
+}
+function delPhoto(id) { if (confirm("Supprimer cette photo ?")) photoDel(id, function () { S.tomb[id] = Date.now(); save(); closeModal(); render(); }); }
+
+/* ---------- Stock ---------- */
+function renderStock() {
+  var h = '<div class="card"><h3>📦 Stock (Mio Advance / Orkyn)</h3><div class="muted">Alerte quand la rupture est prévue dans moins de ' + S.stock.alertH + " h (délai de livraison), en tenant compte des livraisons prévues.</div></div>";
+  ["cath", "res", "sens"].forEach(function (k) {
+    var lv = stockLevel(k), end = runout(k), rem = Math.max(remaining(k), 0);
+    h += '<div class="alert ' + lv + '"><b>' + SK[k] + "</b><br>En réserve (hors celui en cours) : <b>" + rem + "</b><br>Rupture prévue : <b>" + fmtDT(end) + "</b> <span class='muted'>(cycle " + everyOf(k) + " j)</span>";
+    h += '<br><button class="sec small" onclick="invent(\'' + k + '\')">Corriger la quantité</button></div>';
+  });
+  h += '<div class="card"><h3>🚚 Livraisons prévues</h3>';
+  var ds = S.stock.deliv.map(function (d, i) { return { d: d, i: i }; }).filter(function (x) { return !x.d.done; }).sort(function (a, b) { return a.d.date < b.d.date ? -1 : 1; });
+  if (!ds.length) h += '<div class="muted">Aucune livraison prévue.</div>';
+  ds.forEach(function (x) {
+    h += '<div class="row"><div>' + fmtD(x.d.date) + " – " + x.d.qty + " × " + SK[x.d.item] + '</div><div><button class="small" onclick="recvDeliv(' + x.i + ')">Reçue</button><button class="sec small" onclick="delDeliv(' + x.i + ')">✕</button></div></div>';
+  });
+  h += '<button onclick="addDeliv()">+ Livraison prévue</button></div>';
+  h += '<div class="card"><button class="sec" onclick="stockSettings()">Réglages du stock</button></div>';
+  $("#app").innerHTML = h;
+}
+function invent(k) {
+  form("Quantité en réserve – " + SK[k], [
+    { k: "q", l: "Nombre d'unités en réserve (sans compter celui en cours d'utilisation)", t: "number", v: Math.max(remaining(k), 0) }
+  ], function (v) {
+    var q = parseInt(v.q, 10);
+    if (isNaN(q) || q < 0) { alert("Nombre invalide"); return false; }
+    S.stock.items[k] = { qty: q, asOf: Date.now() }; save();
+  });
+}
+function addDeliv() {
+  var tomorrow = ymd(new Date(Date.now() + DAY));
+  form("Livraison prévue", [
+    { k: "date", l: "Date de livraison", t: "date", v: tomorrow },
+    { k: "item", l: "Article", t: "select", o: [["cath", SK.cath], ["res", SK.res], ["sens", SK.sens]], v: "cath" },
+    { k: "qty", l: "Quantité", t: "number", v: 10 }
+  ], function (v) {
+    var q = parseInt(v.qty, 10);
+    if (!v.date || isNaN(q) || q <= 0) { alert("Date ou quantité invalide"); return false; }
+    S.stock.deliv.push({ date: v.date, item: v.item, qty: q, done: false }); save();
+  });
+}
+function recvDeliv(i) {
+  var d = S.stock.deliv[i], k = d.item;
+  var rem = Math.max(remaining(k), 0);
+  S.stock.items[k] = { qty: rem + d.qty, asOf: Date.now() };
+  d.done = true; save(); render();
+}
+function delDeliv(i) { confirmDo("Supprimer cette livraison prévue ?", function () { S.stock.deliv.splice(i, 1); }); }
+function stockSettings() {
+  form("Réglages du stock", [
+    { k: "a", l: "Délai d'alerte (heures avant rupture)", t: "number", v: S.stock.alertH },
+    { k: "re", l: "Durée de vie d'un réservoir (jours)", t: "number", v: S.res.every }
+  ], function (v) {
+    var a = parseInt(v.a, 10), r = parseInt(v.re, 10);
+    if (isNaN(a) || a < 1 || isNaN(r) || r < 1) { alert("Valeurs invalides"); return false; }
+    S.stock.alertH = a; S.res.every = r; save();
+  });
+}
+
+/* ---------- Suivis ---------- */
+function renderSuivis() {
+  var h = '<div class="card"><h3>✅ Check-list des suivis</h3>';
+  S.checks.forEach(function (c, i) {
+    var inf = checkInfo(c);
+    h += '<div class="alert ' + inf.lvl + '"><b>' + esc(c.name) + "</b> <span class='muted'>(tous les " + c.freq + " mois)</span><br>Dernier : " + (c.last ? fmtD(c.last) : "—") + " · <b>" + inf.txt + "</b><br>";
+    h += '<button class="small" onclick="checkToday(' + i + ')">Fait aujourd\'hui</button><button class="sec small" onclick="editCheck(' + i + ')">Modifier</button></div>';
+  });
+  h += '<button onclick="editCheck(-1)">+ Ajouter un suivi</button></div>';
+
+  h += '<div class="card"><h3>📞 Rappels</h3>';
+  var rs = S.reminders.map(function (r, i) { return { r: r, i: i }; }).sort(function (a, b) { return a.r.date < b.r.date ? -1 : 1; });
+  if (!rs.length) h += '<div class="muted">Aucun rappel. Un rappel Orkyn est créé automatiquement à chaque RDV diabétologue.</div>';
+  rs.forEach(function (x) {
+    h += '<div class="row"><div' + (x.r.done ? ' style="text-decoration:line-through;opacity:.5"' : "") + ">" + fmtD(x.r.date) + "<br>" + esc(x.r.text) + '</div><div><button class="small" onclick="togRem(' + x.i + ')">' + (x.r.done ? "↩" : "Fait") + '</button><button class="sec small" onclick="delRem(' + x.i + ')">✕</button></div></div>';
+  });
+  h += "</div>";
+
+  h += '<div class="card"><h3>🩺 Rendez-vous</h3>';
+  var ap = S.appts.map(function (a, i) { return { a: a, i: i }; }).sort(function (x, y) { return x.a.date < y.a.date ? -1 : 1; });
+  var t = ymd(new Date());
+  if (!ap.length) h += '<div class="muted">Aucun rendez-vous.</div>';
+  ap.forEach(function (x) {
+    var past = x.a.date < t;
+    h += '<div class="row"><div' + (past ? ' style="opacity:.5"' : "") + ">" + fmtD(x.a.date) + (x.a.time ? " " + esc(x.a.time) : "") + "<br><b>" + esc(x.a.title) + "</b>" + (x.a.note ? "<br><span class='muted'>" + esc(x.a.note) + "</span>" : "") + '</div><div><button class="sec small" onclick="delAppt(' + x.i + ')">✕</button></div></div>';
+  });
+  h += '<button onclick="addAppt()">+ Rendez-vous</button></div>';
+
+  h += '<div class="card"><h3>📝 Mémo médical (questions à poser)</h3>';
+  if (!S.memo.length) h += '<div class="muted">Rien pour l\'instant.</div>';
+  S.memo.forEach(function (m, i) {
+    h += '<div class="row"><label style="margin:0;flex:1"><input type="checkbox" ' + (m.done ? "checked" : "") + ' onchange="togMemo(' + i + ')"> <span' + (m.done ? ' style="text-decoration:line-through;opacity:.5"' : "") + ">" + esc(m.text) + '</span></label><button class="sec small" onclick="delMemo(' + i + ')">✕</button></div>';
+  });
+  h += '<button onclick="addMemo()">+ Ajouter</button></div>';
+  $("#app").innerHTML = h;
+}
+function checkToday(i) { S.checks[i].last = ymd(new Date()); save(); render(); }
+function editCheck(i) {
+  var c = i >= 0 ? S.checks[i] : { name: "", freq: 12, last: "" };
+  form(i >= 0 ? "Modifier le suivi" : "Nouveau suivi", [
+    { k: "name", l: "Nom", t: "text", v: c.name },
+    { k: "freq", l: "Fréquence (tous les X mois)", t: "number", v: c.freq },
+    { k: "last", l: "Date du dernier rdv (vide = jamais)", t: "date", v: c.last || "" },
+    { k: "del", l: "Supprimer ce suivi", t: "check", v: false }
+  ], function (v) {
+    if (v.del && i >= 0) { S.checks.splice(i, 1); save(); return; }
+    var f = parseInt(v.freq, 10);
+    if (!v.name.trim() || isNaN(f) || f < 1) { alert("Nom ou fréquence invalide"); return false; }
+    var o = { name: v.name.trim(), freq: f, last: v.last || null };
+    if (i >= 0) S.checks[i] = o; else S.checks.push(o);
+    save();
+  });
+}
+function addAppt(date) {
+  form("Rendez-vous", [
+    { k: "title", l: "Titre (ex : Diabétologue)", t: "text" },
+    { k: "date", l: "Date", t: "date", v: date || ymd(new Date()) },
+    { k: "time", l: "Heure (facultatif)", t: "time" },
+    { k: "note", l: "Note", t: "text" },
+    { k: "diab", l: "C'est un rdv diabétologue (créer le rappel Orkyn)", t: "check", v: false },
+    { k: "lead", l: "Rappel Orkyn : nombre de jours avant", t: "number", v: S.orkynLead }
+  ], function (v) {
+    if (!v.title.trim() || !v.date) { alert("Titre et date requis"); return false; }
+    S.appts.push({ title: v.title.trim(), date: v.date, time: v.time, note: v.note });
+    if (v.diab) {
+      var lead = parseInt(v.lead, 10);
+      if (isNaN(lead) || lead < 0) lead = S.orkynLead;
+      S.orkynLead = lead;
+      var d = parseYmd(v.date); d.setDate(d.getDate() - lead);
+      S.reminders.push({ date: ymd(d), text: "Prendre RDV avec Orkyn avant le RDV diabétologue du " + fmtD(v.date), done: false });
+    }
+    save();
+  });
+}
+function delAppt(i) { confirmDo("Supprimer ce rendez-vous ?", function () { S.appts.splice(i, 1); }); }
+function togRem(i) { S.reminders[i].done = !S.reminders[i].done; save(); render(); }
+function delRem(i) { confirmDo("Supprimer ce rappel ?", function () { S.reminders.splice(i, 1); }); }
+function addMemo() {
+  form("Mémo", [{ k: "t", l: "Question / note", t: "text" }], function (v) {
+    if (!v.t.trim()) return false;
+    S.memo.push({ text: v.t.trim(), done: false }); save();
+  });
+}
+function togMemo(i) { S.memo[i].done = !S.memo[i].done; save(); render(); }
+function delMemo(i) { S.memo.splice(i, 1); save(); render(); }
+
+/* ---------- Plus ---------- */
+function renderPlus() {
+  var h = '<div class="card"><h3>📊 Ratios d\'insuline</h3><div class="muted">Historique des changements (la valeur affichée un jour = la dernière saisie à cette date).</div>';
+  var l = S.ins.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+  l.forEach(function (x) {
+    var idx = S.ins.indexOf(x);
+    h += '<div class="row"><div><b>' + fmtD(x.date) + "</b><br>matin " + esc(x.m) + " · midi " + esc(x.mi) + " · après-midi " + esc(x.a) + " · soir " + esc(x.s) + (x.note ? "<br><span class='muted'>" + esc(x.note) + "</span>" : "") + '</div><button class="sec small" onclick="delIns(' + idx + ')">✕</button></div>';
+  });
+  h += '<button onclick="addIns()">+ Nouveaux ratios</button></div>';
+
+  h += '<div class="card"><h3>🤒 Maladies</h3>';
+  S.ill.map(function (x, i) { return { x: x, i: i }; }).sort(function (a, b) { return a.x.start < b.x.start ? 1 : -1; }).forEach(function (o) {
+    h += '<div class="row"><div><b>' + esc(o.x.name) + "</b><br>" + fmtD(o.x.start) + (o.x.end ? " → " + fmtD(o.x.end) : " → en cours") + '</div><div><button class="sec small" onclick="editIll(' + o.i + ')">Modifier</button></div></div>';
+  });
+  h += '<button onclick="editIll(-1)">+ Maladie</button></div>';
+
+  h += '<div class="card"><h3>⚙️ Réglages des cycles</h3><button class="sec" onclick="cycleSettings()">Cycles et sites de pose</button></div>';
+
+  h += '<div class="card"><h3>🔒 Verrouillage</h3><div class="muted">Code demandé à l\'ouverture. Il empêche l\'accès à l\'appli mais ne chiffre pas les données stockées sur le téléphone ; le verrouillage de l\'écran du téléphone reste essentiel.</div><button onclick="setPin()">' + (S.pin ? "Changer / retirer le code" : "Définir un code") + "</button></div>";
+
+  h += '<div class="card"><h3>💾 Sauvegarde</h3><div class="muted">Les données restent sur ce téléphone. Fais une sauvegarde régulière : si le téléphone est perdu ou le navigateur vidé, tout est perdu sinon.</div>';
+  h += '<button onclick="exportData()">Exporter (chiffré)</button><button class="sec" onclick="document.getElementById(\'imp\').click()">Importer</button>';
+  h += '<input type="file" id="imp" accept=".json,.diab" style="display:none" onchange="importData(this)">';
+  h += '<button class="sec" onclick="exportIcs()">Exporter les rappels vers l\'agenda (.ics)</button></div>';
+
+  var stTxt = syncOn() ? ("Activée. " + (SYNC.last ? "Dernière synchro : " + fmtDT(SYNC.last) : "Jamais synchronisé.")) : "Non configurée.";
+  h += '<div class="card"><h3>☁️ Synchronisation Google Drive</h3><div class="muted">Sauvegarde et synchro entre téléphones dans un dossier privé de ton Drive, chiffrées avec un mot de passe que Google ne connaît pas. Utilise le même compte Google et le même mot de passe sur les deux téléphones. Fonctionne uniquement avec la version en ligne (https).</div><div style="margin-top:6px">' + esc(stTxt) + (SYNC.msg ? "<br><b>" + esc(SYNC.msg) + "</b>" : "") + '</div><button onclick="syncSettings()">' + (syncOn() ? "Modifier la configuration" : "Configurer") + "</button>" + (syncOn() ? '<button class="sec" onclick="syncNow(true)">Synchroniser maintenant</button><button class="danger" onclick="syncOff()">Déconnecter</button>' : "") + "</div>";
+
+  h += '<div class="card"><h3>👧 Divers</h3><label>Prénom ou initiale (facultatif, évite le nom complet)</label><input value="' + esc(S.child) + '" onchange="S.child=this.value;save();render()"></div>';
+  $("#app").innerHTML = h;
+}
+function addIns() {
+  var c = insAt(ymd(new Date())) || { m: "", mi: "", a: "", s: "" };
+  form("Nouveaux ratios", [
+    { k: "date", l: "À partir du", t: "date", v: ymd(new Date()) },
+    { k: "m", l: "Matin", t: "text", v: c.m },
+    { k: "mi", l: "Midi", t: "text", v: c.mi },
+    { k: "a", l: "Après-midi", t: "text", v: c.a },
+    { k: "s", l: "Soir", t: "text", v: c.s },
+    { k: "note", l: "Note (ex : décidé avec le diabétologue)", t: "text" }
+  ], function (v) {
+    if (!v.date) { alert("Date requise"); return false; }
+    S.ins.push({ date: v.date, m: v.m, mi: v.mi, a: v.a, s: v.s, note: v.note }); save();
+  });
+}
+function delIns(i) { confirmDo("Supprimer cette entrée ?", function () { S.ins.splice(i, 1); }); }
+function editIll(i) {
+  var c = i >= 0 ? S.ill[i] : { name: "", start: ymd(new Date()), end: "" };
+  form(i >= 0 ? "Modifier la maladie" : "Nouvelle maladie", [
+    { k: "name", l: "Maladie", t: "text", v: c.name },
+    { k: "start", l: "Début", t: "date", v: c.start },
+    { k: "end", l: "Fin (vide = en cours)", t: "date", v: c.end || "" },
+    { k: "del", l: "Supprimer", t: "check", v: false }
+  ], function (v) {
+    if (v.del && i >= 0) { S.ill.splice(i, 1); save(); return; }
+    if (!v.name.trim() || !v.start) { alert("Nom et début requis"); return false; }
+    var o = { name: v.name.trim(), start: v.start, end: v.end || null };
+    if (i >= 0) S.ill[i] = o; else S.ill.push(o);
+    save();
+  });
+}
+function cycleSettings() {
+  form("Cycles et sites", [
+    { k: "ce", l: "Cycle cathéter (jours)", t: "number", v: S.cath.every },
+    { k: "sites", l: "Ordre de rotation des sites (un par ligne)", t: "textarea", v: S.cath.sites.join("\n") },
+    { k: "sl", l: "Durée de vie du capteur (jours)", t: "number", v: S.sensor.life },
+    { k: "lead", l: "Pose du nouveau capteur : heures avant la fin de vie", t: "number", v: S.sensor.lead },
+    { k: "emla", l: "EMLA : minutes avant la pose", t: "number", v: S.sensor.emla }
+  ], function (v) {
+    var ce = parseInt(v.ce, 10), sl = parseInt(v.sl, 10), ld = parseFloat(v.lead), em = parseInt(v.emla, 10);
+    var sites = v.sites.split("\n").map(function (x) { return x.trim(); }).filter(Boolean);
+    if (isNaN(ce) || ce < 1 || isNaN(sl) || sl < 1 || isNaN(ld) || isNaN(em) || !sites.length) { alert("Valeurs invalides"); return false; }
+    S.cath.every = ce; S.cath.sites = sites; S.sensor.life = sl; S.sensor.lead = ld; S.sensor.emla = em; save();
+  });
+}
+
+/* ---------- Code PIN ---------- */
+function hashStr(s, cb) {
+  if (window.crypto && crypto.subtle) {
+    crypto.subtle.digest("SHA-256", new TextEncoder().encode("diab-salt:" + s)).then(function (b) {
+      cb(Array.prototype.map.call(new Uint8Array(b), function (x) { return ("0" + x.toString(16)).slice(-2); }).join(""));
+    });
+  } else {
+    var h = 5381; for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+    cb("w" + h);
+  }
+}
+function showLock() {
+  var l = $("#lock");
+  l.style.display = "flex";
+  l.innerHTML = '<div style="font-size:40px">🔒</div><h2>Suivi diabète</h2><input id="pinin" type="password" inputmode="numeric" placeholder="Code" autocomplete="off"><div id="pinerr" style="margin:8px"></div><button style="background:#fff;color:#2f6fed" onclick="tryPin()">Ouvrir</button>';
+  $("#pinin").onkeydown = function (e) { if (e.key === "Enter") tryPin(); };
+}
+function tryPin() {
+  hashStr($("#pinin").value, function (h) {
+    if (h === S.pin) { $("#lock").style.display = "none"; render(); }
+    else { $("#pinerr").textContent = "Code incorrect"; $("#pinin").value = ""; }
+  });
+}
+function setPin() {
+  form("Code de verrouillage", [
+    { k: "p", l: "Nouveau code (4 chiffres ou plus ; vide = retirer le code)", t: "password" }
+  ], function (v) {
+    if (!v.p) { S.pin = null; save(); return; }
+    if (v.p.length < 4) { alert("Au moins 4 caractères"); return false; }
+    hashStr(v.p, function (h) { S.pin = h; save(); alert("Code enregistré."); });
+  });
+}
+
+/* ---------- Sauvegarde ---------- */
+function b64(buf) { var s = "", a = new Uint8Array(buf); for (var i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s); }
+function unb64(s) { var b = atob(s), a = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
+function deriveKey(pass, salt) {
+  return crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveKey"]).then(function (k) {
+    return crypto.subtle.deriveKey({ name: "PBKDF2", salt: salt, iterations: 200000, hash: "SHA-256" }, k, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  });
+}
+function download(name, text, mime) {
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: mime }));
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+}
+function exportData() {
+  photoAll(function (ph) {
+    var payload = JSON.stringify({ v: 1, state: S, photos: ph });
+    form("Exporter la sauvegarde", [
+      { k: "p", l: "Mot de passe de chiffrement (à ne pas oublier, impossible à récupérer)", t: "password" }
+    ], function (v) {
+      var stamp = ymd(new Date());
+      if (!v.p) {
+        if (!confirm("Sans mot de passe, le fichier sera lisible par n'importe qui. Continuer ?")) return false;
+        download("suivi-diabete-" + stamp + ".json", payload, "application/json");
+        return;
+      }
+      if (!(window.crypto && crypto.subtle)) { alert("Chiffrement indisponible sur ce navigateur."); return false; }
+      var salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+      deriveKey(v.p, salt).then(function (key) {
+        return crypto.subtle.encrypt({ name: "AES-GCM", iv: iv }, key, new TextEncoder().encode(payload));
+      }).then(function (enc) {
+        download("suivi-diabete-" + stamp + ".diab", JSON.stringify({ enc: 1, salt: b64(salt), iv: b64(iv), data: b64(enc) }), "application/json");
+      }).catch(function () { alert("Erreur de chiffrement."); });
+    }, "Exporter");
+  });
+}
+function importData(inp) {
+  var f = inp.files && inp.files[0];
+  if (!f) return;
+  var r = new FileReader();
+  r.onload = function () {
+    var o;
+    try { o = JSON.parse(r.result); } catch (e) { alert("Fichier invalide."); return; }
+    if (o.enc) {
+      form("Mot de passe de la sauvegarde", [{ k: "p", l: "Mot de passe", t: "password" }], function (v) {
+        deriveKey(v.p, unb64(o.salt)).then(function (key) {
+          return crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(o.iv) }, key, unb64(o.data));
+        }).then(function (buf) {
+          applyImport(JSON.parse(new TextDecoder().decode(buf)));
+        }).catch(function () { alert("Mot de passe incorrect ou fichier abîmé."); });
+      }, "Importer");
+    } else applyImport(o);
+  };
+  r.readAsText(f);
+  inp.value = "";
+}
+function applyImport(o) {
+  if (!o || !o.state) { alert("Fichier invalide."); return; }
+  if (!confirm("Cette importation REMPLACE toutes les données actuelles. Continuer ?")) return;
+  var d = def();
+  for (var k in o.state) d[k] = o.state[k];
+  S = d; save();
+  var ph = o.photos || [], n = 0;
+  if (!ph.length || !DB) { alert("Import terminé."); render(); return; }
+  var tx = DB.transaction("p", "readwrite"), st = tx.objectStore("p");
+  st.clear();
+  ph.forEach(function (p) { st.put(p); });
+  tx.oncomplete = function () { alert("Import terminé."); render(); };
+}
+function icsDate(ts) { var d = new Date(ts); return d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) + "T" + p2(d.getHours()) + p2(d.getMinutes()) + "00"; }
+function exportIcs() {
+  var ev = [], now = Date.now();
+  var cd = cathDue();
+  if (cd) for (var i = 0; i < 10; i++) { var t = cd + i * S.cath.every * DAY; if (t > now) ev.push([t, "Changement de cathéter" + (i === 0 ? " (site : " + nextSite() + ")" : "")]); }
+  var em = sensorEmla(), pp = sensorPlanned(), se = sensorEnd();
+  if (em && em > now) ev.push([em, "EMLA à mettre (capteur)"]);
+  if (pp && pp > now) ev.push([pp, "Poser le nouveau capteur"]);
+  if (se && se > now) ev.push([se, "Fin de vie du capteur"]);
+  S.reminders.forEach(function (r) { if (!r.done) ev.push([parseYmd(r.date).getTime() + 9 * HOUR, r.text]); });
+  S.appts.forEach(function (a) { if (a.date >= ymd(new Date())) { var t0 = parseYmd(a.date).getTime(); if (a.time) { var q = a.time.split(":"); t0 += (+q[0]) * HOUR + (+q[1]) * 60000; } else t0 += 9 * HOUR; ev.push([t0, "RDV : " + a.title]); } });
+  if (!ev.length) { alert("Rien à exporter."); return; }
+  var L = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//SuiviDiabete//FR"];
+  ev.forEach(function (e, i) {
+    L.push("BEGIN:VEVENT", "UID:diab-" + e[0] + "-" + i + "@local", "DTSTAMP:" + icsDate(now), "DTSTART:" + icsDate(e[0]), "DTEND:" + icsDate(e[0] + 15 * 60000), "SUMMARY:" + e[1].replace(/[,;\n]/g, " "),
+      "BEGIN:VALARM", "TRIGGER:PT0M", "ACTION:DISPLAY", "DESCRIPTION:Rappel", "END:VALARM", "END:VEVENT");
+  });
+  L.push("END:VCALENDAR");
+  download("rappels-diabete.ics", L.join("\r\n"), "text/calendar");
+}
+
+/* ---------- Synchronisation Google Drive ---------- */
+var LN = ["ins", "ill", "appts", "reminders", "memo", "checks", "deliv"];
+var SYNC = { cid: "", pass: "", last: 0, msg: "", busy: false, dirty: false, tok: null, exp: 0, salt: null, stateId: null, keys: {}, t: null };
+function lget(s, n) { return n === "deliv" ? ((s.stock && s.stock.deliv) || []) : (s[n] || []); }
+function lset(s, n, v) { if (n === "deliv") s.stock.deliv = v; else s[n] = v; }
+function newId() { return "i" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+function hs(o) { return JSON.stringify(o, function (k, v) { return (k === "u" || k === "_h") ? undefined : v; }); }
+function cfgGet(s) {
+  return { ce: s.cath.every, sites: s.cath.sites, re: s.res.every, sl: s.sensor.life, ld: s.sensor.lead, em: s.sensor.emla, ol: s.orkynLead, ah: s.stock.alertH, child: s.child };
+}
+function cfgSet(s, c) {
+  s.cath.every = c.ce; s.cath.sites = c.sites; s.res.every = c.re; s.sensor.life = c.sl; s.sensor.lead = c.ld; s.sensor.emla = c.em;
+  s.orkynLead = c.ol; s.stock.alertH = c.ah; s.child = c.child;
+}
+/* Horodate chaque élément modifié et note les suppressions (pour la fusion entre téléphones) */
+function stamp(init) {
+  var now = Date.now(), cur = {};
+  if (!S.tomb) S.tomb = {};
+  LN.forEach(function (n) {
+    lget(S, n).forEach(function (r) {
+      var h = hs(r);
+      if (!r.id) {
+        r.id = n === "checks" ? "chk-" + String(r.name || "").toLowerCase().replace(/[^a-z0-9]/g, "") : newId();
+        r._h = h; r.u = now;
+      } else if (r._h === undefined && init && r.u === 0) { r._h = h; }
+      else if (r._h !== h) { r._h = h; r.u = now; }
+      cur[r.id] = 1;
+    });
+  });
+  Object.keys(S.days).forEach(function (k) {
+    var d = S.days[k], h = hs(d);
+    if (d._h !== h) { d._h = h; d.u = now; }
+  });
+  var ch = JSON.stringify(cfgGet(S));
+  if (S.cfgH !== ch) {
+    S.cfgU = (init && S.cfgH === undefined && ch === JSON.stringify(cfgGet(def()))) ? 0 : now;
+    S.cfgH = ch;
+  }
+  (S.known || []).forEach(function (id) { if (!cur[id] && !S.tomb[id]) S.tomb[id] = now; });
+  S.known = Object.keys(cur);
+}
+function mergeList(a, b, tomb) {
+  var m = {};
+  [a, b].forEach(function (l) {
+    (l || []).forEach(function (r) {
+      if (!r.id) return;
+      var t = tomb[r.id];
+      if (t && t >= (r.u || 0)) return;
+      var c = m[r.id];
+      if (!c || (r.u || 0) > (c.u || 0)) m[r.id] = r;
+    });
+  });
+  return Object.keys(m).map(function (k) { return m[k]; });
+}
+function unionHist(a, b, kf) {
+  var m = {};
+  (a || []).concat(b || []).forEach(function (h) { var k = kf(h); if (!m[k]) m[k] = h; });
+  var r = Object.keys(m).map(function (k) { return m[k]; });
+  r.sort(function (x, y) { return x.ts - y.ts; });
+  return r;
+}
+function mergeState(L, R) {
+  var o = JSON.parse(JSON.stringify(L)), t = {};
+  [L.tomb || {}, R.tomb || {}].forEach(function (x) { for (var k in x) if (!(t[k] >= x[k])) t[k] = x[k]; });
+  o.tomb = t;
+  LN.forEach(function (n) { lset(o, n, mergeList(lget(L, n), lget(R, n), t)); });
+  o.cath.hist = unionHist(L.cath.hist, R.cath && R.cath.hist, function (h) { return h.ts + "|" + h.site; });
+  o.res.hist = unionHist(L.res.hist, R.res && R.res.hist, function (h) { return String(h.ts); });
+  o.sensor.hist = unionHist(L.sensor.hist, R.sensor && R.sensor.hist, function (h) { return String(h.ts); });
+  var dm = {};
+  [L.days || {}, R.days || {}].forEach(function (src) {
+    Object.keys(src).forEach(function (k) {
+      if (!dm[k] || (src[k].u || 0) > (dm[k].u || 0)) dm[k] = src[k];
+    });
+  });
+  o.days = dm;
+  ["cath", "res", "sens"].forEach(function (k) {
+    var ri = R.stock && R.stock.items && R.stock.items[k];
+    if (ri && (ri.asOf || 0) > (o.stock.items[k].asOf || 0)) o.stock.items[k] = ri;
+  });
+  if ((R.cfgU || 0) > (L.cfgU || 0) && R.cath && R.sensor && R.stock) {
+    cfgSet(o, cfgGet(R)); o.cfgU = R.cfgU; o.cfgH = JSON.stringify(cfgGet(o));
+  }
+  return o;
+}
+function syncOn() { return !!(SYNC.cid && SYNC.pass); }
+function syncCfgLoad() {
+  try {
+    var o = JSON.parse(localStorage.getItem("diab_sync"));
+    if (o) { SYNC.cid = o.cid || ""; SYNC.pass = o.pass || ""; SYNC.last = o.last || 0; }
+  } catch (e) {}
+}
+function syncCfgSave() { localStorage.setItem("diab_sync", JSON.stringify({ cid: SYNC.cid, pass: SYNC.pass, last: SYNC.last })); }
+function hdr() {
+  var h = esc("Suivi diabète" + (S.child ? " – " + S.child : ""));
+  if (syncOn()) {
+    h += ' <button class="small" style="float:right;margin:0;background:rgba(255,255,255,.25)" onclick="syncNow(true)">☁️' + (SYNC.busy ? " …" : SYNC.dirty ? " ●" : " ✓") + "</button>";
+    if (SYNC.msg) h += '<div style="font-size:12px;font-weight:400">' + esc(SYNC.msg) + "</div>";
+  }
+  $("#title").innerHTML = h;
+}
+function setMsg(m) { SYNC.msg = m; hdr(); }
+function markDirty() {
+  if (!syncOn()) return;
+  SYNC.dirty = true; hdr();
+  clearTimeout(SYNC.t);
+  SYNC.t = setTimeout(function () { if (SYNC.tok && Date.now() < SYNC.exp - 60000) syncNow(false); }, 4000);
+}
+function gisLoad() {
+  return new Promise(function (res, rej) {
+    if (window.google && google.accounts && google.accounts.oauth2) { res(); return; }
+    var sc = document.createElement("script");
+    sc.src = "https://accounts.google.com/gsi/client";
+    sc.onload = function () { res(); };
+    sc.onerror = function () { rej(new Error("Impossible de charger Google (connexion internet ?)")); };
+    document.head.appendChild(sc);
+  });
+}
+function getToken() {
+  return gisLoad().then(function () {
+    if (SYNC.tok && Date.now() < SYNC.exp - 60000) return SYNC.tok;
+    return new Promise(function (res, rej) {
+      var tc = google.accounts.oauth2.initTokenClient({
+        client_id: SYNC.cid,
+        scope: "https://www.googleapis.com/auth/drive.appdata",
+        callback: function (r) {
+          if (r.error) { rej(new Error("Connexion Google refusée : " + r.error)); return; }
+          SYNC.tok = r.access_token; SYNC.exp = Date.now() + (parseInt(r.expires_in, 10) || 3600) * 1000; res(SYNC.tok);
+        },
+        error_callback: function (e) { rej(new Error("Connexion Google annulée ou bloquée (" + ((e && e.type) || "erreur") + ")")); }
+      });
+      tc.requestAccessToken({ prompt: "" });
+    });
+  });
+}
+function api(method, url, body, ctype, raw) {
+  var hd = { Authorization: "Bearer " + SYNC.tok };
+  if (ctype) hd["Content-Type"] = ctype;
+  return fetch(url, { method: method, headers: hd, body: body }).then(function (r) {
+    if (!r.ok) return r.text().then(function (t) { throw new Error("Drive " + r.status + " " + t.slice(0, 150)); });
+    if (r.status === 204) return null;
+    return raw ? r.text() : r.json();
+  });
+}
+function listFiles() {
+  var all = [];
+  function page(tok) {
+    var url = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&pageSize=200&fields=" + encodeURIComponent("nextPageToken,files(id,name)") + (tok ? "&pageToken=" + encodeURIComponent(tok) : "");
+    return api("GET", url).then(function (r) {
+      all = all.concat(r.files || []);
+      return r.nextPageToken ? page(r.nextPageToken) : all;
+    });
+  }
+  return page(null);
+}
+function putFile(id, name, text) {
+  var b = "diabbnd" + Date.now() + Math.random().toString(36).slice(2, 6);
+  var meta = id ? {} : { name: name, parents: ["appDataFolder"] };
+  var body = "--" + b + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" + JSON.stringify(meta) + "\r\n--" + b + "\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n" + text + "\r\n--" + b + "--";
+  return api(id ? "PATCH" : "POST", "https://www.googleapis.com/upload/drive/v3/files" + (id ? "/" + id : "") + "?uploadType=multipart", body, "multipart/related; boundary=" + b);
+}
+function getKey(saltB64) {
+  if (SYNC.keys[saltB64]) return Promise.resolve(SYNC.keys[saltB64]);
+  return deriveKey(SYNC.pass, unb64(saltB64)).then(function (k) { SYNC.keys[saltB64] = k; return k; });
+}
+function encTxt(text) {
+  var iv = crypto.getRandomValues(new Uint8Array(12));
+  return getKey(SYNC.salt).then(function (k) {
+    return crypto.subtle.encrypt({ name: "AES-GCM", iv: iv }, k, new TextEncoder().encode(text));
+  }).then(function (enc) { return JSON.stringify({ enc: 1, salt: SYNC.salt, iv: b64(iv), data: b64(enc) }); });
+}
+function decTxt(txt) {
+  var o = JSON.parse(txt);
+  return getKey(o.salt).then(function (k) {
+    return crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(o.iv) }, k, unb64(o.data));
+  }).then(function (buf) { return { salt: o.salt, text: new TextDecoder().decode(buf) }; });
+}
+function photoAllP() { return new Promise(function (res) { photoAll(res); }); }
+function photoPutP(o) { return new Promise(function (res) { photoPut(o, res); }); }
+function photoDelP(id) { return new Promise(function (res) { photoDel(id, res); }); }
+function syncPhotos(files) {
+  var rem = {};
+  files.forEach(function (f) { if (f.name.indexOf("ph-") === 0 && /\.diab$/.test(f.name)) rem[f.name.slice(3, -5)] = f.id; });
+  return photoAllP().then(function (loc) {
+    var locIds = {}, chain = Promise.resolve();
+    loc.forEach(function (p) { locIds[p.id] = p; });
+    function add(fn) { chain = chain.then(fn); }
+    Object.keys(rem).forEach(function (id) {
+      if (S.tomb[id]) add(function () { return api("DELETE", "https://www.googleapis.com/drive/v3/files/" + rem[id]); });
+      else if (!locIds[id]) add(function () {
+        return api("GET", "https://www.googleapis.com/drive/v3/files/" + rem[id] + "?alt=media", null, null, true).then(decTxt).then(function (d) { return photoPutP(JSON.parse(d.text)); });
+      });
+    });
+    loc.forEach(function (p) {
+      if (S.tomb[p.id]) add(function () { return photoDelP(p.id); });
+      else if (!rem[p.id]) add(function () { return encTxt(JSON.stringify(p)).then(function (t) { return putFile(null, "ph-" + p.id + ".diab", t); }); });
+    });
+    return chain;
+  });
+}
+function syncNow(manual) {
+  if (SYNC.busy) return;
+  if (!syncOn()) { if (manual) alert("Configure d'abord la synchronisation (onglet Plus)."); return; }
+  if (location.protocol !== "https:" && location.hostname !== "localhost") {
+    if (manual) alert("La synchro Google fonctionne uniquement avec la version en ligne (adresse en https://), pas avec un fichier ouvert localement.");
+    return;
+  }
+  SYNC.busy = true; SYNC.dirty = false; setMsg("Synchronisation…");
+  var files;
+  getToken().then(function () { return listFiles(); }).then(function (fl) {
+    files = fl;
+    var sf = fl.filter(function (f) { return f.name === "state.diab"; })[0];
+    if (!sf) return null;
+    return api("GET", "https://www.googleapis.com/drive/v3/files/" + sf.id + "?alt=media", null, null, true).then(decTxt).then(function (d) {
+      SYNC.salt = d.salt;
+      return { id: sf.id, data: JSON.parse(d.text) };
+    });
+  }).then(function (rs) {
+    SYNC.stateId = rs ? rs.id : null;
+    if (!SYNC.salt) SYNC.salt = b64(crypto.getRandomValues(new Uint8Array(16)));
+    if (rs && rs.data && rs.data.state) { S = mergeState(S, rs.data.state); stamp(); persist(); }
+    return syncPhotos(files);
+  }).then(function () {
+    return encTxt(JSON.stringify({ v: 1, state: S })).then(function (t) { return putFile(SYNC.stateId, "state.diab", t); });
+  }).then(function () {
+    SYNC.last = Date.now(); syncCfgSave(); SYNC.msg = "";
+  }).catch(function (e) {
+    var m = e && e.name === "OperationError" ? "Mot de passe de chiffrement incorrect (ou fichier abîmé)" : (e && e.message) || "Erreur";
+    SYNC.msg = "⚠️ " + m; SYNC.dirty = true;
+    if (manual) alert("Synchronisation impossible : " + m);
+  }).then(function () {
+    SYNC.busy = false;
+    if ($("#modal").style.display !== "flex") render(); else hdr();
+  });
+}
+function syncSettings() {
+  form("Synchronisation Google Drive", [
+    { k: "cid", l: "ID client Google (voir le guide)", t: "text", v: SYNC.cid },
+    { k: "p", l: "Mot de passe de chiffrement (identique sur les deux téléphones, impossible à récupérer si oublié)", t: "password", v: SYNC.pass }
+  ], function (v) {
+    if (!v.cid.trim() || v.p.length < 6) { alert("ID client requis et mot de passe d'au moins 6 caractères."); return false; }
+    SYNC.cid = v.cid.trim(); SYNC.pass = v.p; SYNC.keys = {}; SYNC.salt = null; SYNC.tok = null; SYNC.exp = 0;
+    syncCfgSave();
+    setTimeout(function () { syncNow(true); }, 200);
+  }, "Enregistrer et synchroniser");
+}
+function syncOff() {
+  if (!confirm("Déconnecter la synchronisation ? Les données restent sur ce téléphone et dans ton Drive.")) return;
+  try { if (SYNC.tok && window.google) google.accounts.oauth2.revoke(SYNC.tok, function () {}); } catch (e) {}
+  SYNC.cid = ""; SYNC.pass = ""; SYNC.tok = null; SYNC.exp = 0; SYNC.msg = ""; SYNC.last = 0;
+  localStorage.removeItem("diab_sync"); render();
+}
+
+/* ---------- Démarrage ---------- */
+document.getElementById("modal").addEventListener("click", function (e) { if (e.target.id === "modal") closeModal(); });
+stamp(true);
+syncCfgLoad();
+document.addEventListener("visibilitychange", function () {
+  if (!document.hidden && syncOn() && SYNC.tok && Date.now() < SYNC.exp - 60000) syncNow(false);
+});
+openDB(function () {
+  if (S.pin) showLock(); else render();
+});
+setInterval(function () { if (TAB === "home" && $("#modal").style.display !== "flex") render(); }, 60000);
+</script>
+</body>
+</html>
