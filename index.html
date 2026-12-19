@@ -46,6 +46,18 @@ input[type=checkbox]{width:auto}
 .photos img{width:90px;height:90px;object-fit:cover;border-radius:8px;margin:3px;cursor:pointer}
 .bar{height:8px;border-radius:5px;background:#e5ebf8;overflow:hidden;margin-top:6px}
 .bar i{display:block;height:100%;background:#2aa65a}
+.cal{gap:2px 0!important}
+.cal .d{padding:2px 0!important;min-height:64px;border:1px solid #eef1f7!important;border-radius:0!important;overflow:hidden;min-width:0}
+.cal .d.today{box-shadow:inset 0 0 0 2px #2f6fed}
+.cal .d.sel{background:#dce6fd}
+.cal .d .n{padding-left:3px;font-size:12px}
+.ln{height:13px;line-height:13px;font-size:9px;color:#fff;overflow:hidden;white-space:nowrap;margin:2px 0 0 0;padding-left:3px}
+.ln.s{margin-left:2px;border-top-left-radius:6px;border-bottom-left-radius:6px}
+.ln.e{margin-right:2px;border-top-right-radius:6px;border-bottom-right-radius:6px}
+.ln.c1{background:#2f6fed}.ln.c2{background:#2aa65a}.ln.c3{background:#8e44ad}
+.ln.sp{background:transparent}
+.ic{font-size:10px;padding-left:3px}
+.lv-red{color:#d93a3a}.lv-orange{color:#f09a1a}.lv-green{color:#1c2333}
 </style>
 </head>
 <body>
@@ -178,6 +190,10 @@ function last(arr) { return arr.length ? arr[arr.length - 1] : null; }
 function sortHist(arr) { arr.sort(function (a, b) { return a.ts - b.ts; }); }
 
 /* ---------- Logique cycles ---------- */
+function dayStart(ts) { var d = new Date(ts); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
+function addDays(ts, n) { var d = new Date(dayStart(ts)); d.setDate(d.getDate() + n); return d.getTime(); }
+function sameDay(a, b) { return dayStart(a) === dayStart(b); }
+function hhmm(ts) { var d = new Date(ts); return p2(d.getHours()) + "h" + p2(d.getMinutes()); }
 function nextSite() {
   var l = last(S.cath.hist), sites = S.cath.sites;
   if (!sites.length) return "";
@@ -185,18 +201,21 @@ function nextSite() {
   var i = sites.indexOf(l.site);
   return sites[(i + 1) % sites.length];
 }
-function cathDue() { var l = last(S.cath.hist); return l ? l.ts + S.cath.every * DAY : null; }
+/* Cathéter : pas d'heure, on raisonne en jours. Renvoie le début du jour prévu. */
+function cathDue() { var l = last(S.cath.hist); return l ? addDays(l.ts, S.cath.every) : null; }
+/* Capteur : à l'heure près */
 function sensorEnd() { var l = last(S.sensor.hist); return l ? l.ts + S.sensor.life * DAY : null; }
 function sensorPlanned() { var e = sensorEnd(); return e ? e - S.sensor.lead * HOUR : null; }
 function sensorEmla() { var p = sensorPlanned(); return p ? p - S.sensor.emla * 60000 : null; }
 
 /* ---------- Stock ---------- */
-var SK = { cath: "Cathéters Mio Advance", res: "Réservoirs", sens: "Capteurs" };
+var SK = { cath: "Cathéter Advance", res: "Réservoir Advance", sens: "Capteurs Simplera" };
+var SKP = { cath: "cathéters", res: "réservoirs", sens: "capteurs" };
 function histOf(k) { return k === "cath" ? S.cath.hist : k === "res" ? S.res.hist : S.sensor.hist; }
 function everyOf(k) { return k === "cath" ? S.cath.every : k === "res" ? S.res.every : S.sensor.life; }
 function remaining(k) {
   var it = S.stock.items[k], used = 0;
-  histOf(k).forEach(function (h) { if (h.ts > it.asOf) used++; });
+  histOf(k).forEach(function (h) { if ((h.at || h.ts) > it.asOf) used++; });
   return it.qty - used;
 }
 function runout(k) {
@@ -219,49 +238,31 @@ function stockLevel(k) {
 }
 
 /* ---------- Suivis ---------- */
+function checkAppts(c) { return S.appts.filter(function (a) { return a.chk === c.id && !a.done; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; }); }
 function checkInfo(c) {
-  if (!c.last) return { lvl: "", txt: "Jamais renseigné" };
-  var days = (Date.now() - parseYmd(c.last).getTime()) / DAY;
-  var months = days / 30.44, txt;
-  if (days < 60) txt = "il y a " + Math.floor(days) + " jours";
-  else txt = "il y a " + Math.floor(months) + " mois";
-  var r = months / c.freq, lvl = r >= 1 ? "red" : r >= 0.8 ? "orange" : "green";
-  return { lvl: lvl, txt: txt };
+  var t = ymd(new Date()), ap = checkAppts(c);
+  var conf = ap.filter(function (a) { return a.date <= t; })[0] || null;
+  var next = ap.filter(function (a) { return a.date >= t; })[0] || null;
+  var since = "Jamais renseigné", lvl = "";
+  if (c.last) {
+    var days = (Date.now() - parseYmd(c.last).getTime()) / DAY, months = days / 30.44;
+    since = days < 60 ? "il y a " + Math.floor(days) + " jours" : "il y a " + Math.floor(months) + " mois";
+    var r = months / c.freq;
+    lvl = r >= 1 ? "red" : r >= 0.8 ? "orange" : "green";
+  } else lvl = "red";
+  /* un rdv prévu supprime l'alerte, même s'il est trop tard */
+  if (next) lvl = "green";
+  if (conf) lvl = "orange";
+  return { lvl: lvl, since: since, conf: conf, next: next };
 }
-
-/* ---------- Alertes ---------- */
-function alerts() {
-  var out = [], now = Date.now(), t;
-  t = sensorEmla();
-  if (t) {
-    var p = sensorPlanned(), e = sensorEnd();
-    if (now >= e) out.push(["red", "⚠️ Capteur en fin de vie depuis " + rel(now - e) + " : à remplacer."]);
-    else if (now >= p) out.push(["red", "🔄 Pose du nouveau capteur maintenant (fin de vie à " + fmtDT(e) + ")."]);
-    else if (now >= t) out.push(["orange", "🧴 Mettre la crème EMLA maintenant, pose à " + fmtDT(p) + "."]);
-    else if (t - now < 12 * HOUR) out.push(["orange", "EMLA dans " + rel(t - now) + " (" + fmtDT(t) + ")."]);
-  }
-  var cd = cathDue();
-  if (cd) {
-    if (now >= cd) out.push(["red", "💉 Changement de cathéter à faire (prévu " + fmtDT(cd) + "). Site proposé : " + nextSite() + "."]);
-    else if (cd - now < 12 * HOUR) out.push(["orange", "Cathéter à changer dans " + rel(cd - now) + ". Site proposé : " + nextSite() + "."]);
-  }
-  ["cath", "res", "sens"].forEach(function (k) {
-    var lv = stockLevel(k);
-    if (lv !== "green") {
-      var left = runout(k) - now;
-      out.push([lv, "📦 " + SK[k] + " : rupture " + (left < 0 ? "déjà atteinte" : "dans " + rel(left)) + (lv === "red" ? " → commander (livraison 48 h)." : ".")]);
-    }
-  });
-  S.checks.forEach(function (c) {
-    var i = checkInfo(c);
-    if (i.lvl === "red") out.push(["red", "🩺 " + c.name + " : à prendre (" + i.txt + ")."]);
-    else if (i.lvl === "orange") out.push(["orange", "🩺 " + c.name + " : bientôt (" + i.txt + ")."]);
-  });
+function tabBadge(t) {
   var today = ymd(new Date());
-  S.reminders.forEach(function (r) {
-    if (!r.done && r.date <= today) out.push(["red", "📞 " + r.text]);
-  });
-  return out;
+  if (t === "stock") return ["cath", "res", "sens"].some(function (k) { return stockLevel(k) === "red"; });
+  if (t === "suivis") {
+    if (S.reminders.some(function (r) { return !r.done && r.date <= today; })) return true;
+    return S.checks.some(function (c) { var l = checkInfo(c).lvl; return l === "red" || l === "orange"; });
+  }
+  return false;
 }
 
 /* ---------- Modale ---------- */
@@ -313,7 +314,7 @@ var TABS = [["home", "🏠", "Accueil"], ["agenda", "📅", "Agenda"], ["stock",
 function go(t) { TAB = t; render(); window.scrollTo(0, 0); }
 function render() {
   $("#nav").innerHTML = TABS.map(function (t) {
-    return '<button class="' + (t[0] === TAB ? "on" : "") + '" onclick="go(\'' + t[0] + '\')"><span>' + t[1] + "</span>" + t[2] + "</button>";
+    return '<button class="' + (t[0] === TAB ? "on" : "") + '" onclick="go(\'' + t[0] + '\')"><span>' + t[1] + "</span>" + t[2] + (tabBadge(t[0]) ? ' <b style="color:#d93a3a">●</b>' : "") + "</button>";
   }).join("");
   hdr();
   if (TAB === "home") renderHome();
@@ -325,81 +326,77 @@ function render() {
 
 /* ---------- Accueil ---------- */
 function renderHome() {
-  var h = "", now = Date.now();
-  var al = alerts();
-  if (al.length) {
-    h += "<h3>À faire / alertes</h3>";
-    al.forEach(function (a) { h += '<div class="alert ' + a[0] + '">' + esc(a[1]) + "</div>"; });
-  } else {
-    h += '<div class="alert green">✅ Rien d\'urgent.</div>';
-  }
-  var lc = last(S.cath.hist), cd = cathDue();
-  h += '<div class="card"><h3>💉 Cathéter Mio Advance</h3>';
-  if (lc) {
-    h += "<div>Dernier changement : <b>" + fmtDT(lc.ts) + "</b><br>Site : <b>" + esc(lc.site) + "</b></div>";
-    h += '<div class="big" style="margin-top:6px">Prochain : ' + fmtDT(cd) + "</div>";
-    h += '<div class="muted">' + (cd > now ? "dans " + rel(cd - now) : "en retard de " + rel(now - cd)) + "</div>";
-  } else h += '<div class="muted">Aucun changement enregistré.</div>';
-  h += "<div>Site proposé pour le prochain : <b>" + esc(nextSite()) + "</b></div>";
-  h += '<button onclick="changeCath()">Changer le cathéter</button><button class="sec" onclick="changeRes()">Changer le réservoir seul</button></div>';
-
-  var lr = last(S.res.hist);
-  h += '<div class="card"><h3>🧪 Réservoir</h3>' + (lr ? "Dernier changement : <b>" + fmtDT(lr.ts) + "</b>" : '<span class="muted">Aucun changement enregistré.</span>') + '<div class="muted">Le réservoir ne relance pas le cycle du cathéter.</div></div>';
-
+  var now = Date.now(), today = dayStart(now), h = "", it = [];
+  var l = last(S.cath.hist), cd = cathDue();
+  if (!l) it.push(["", "Cathéter : aucun changement enregistré."]);
+  else if (cd < today) it.push(["red", "Cathéter : changement en retard de " + Math.round((today - cd) / DAY) + " jour(s) (prévu " + fmtD(cd) + "). Site proposé : <b>" + esc(nextSite()) + "</b>"]);
+  else if (cd === today) it.push(["orange", "Cathéter : à changer aujourd'hui. Site proposé : <b>" + esc(nextSite()) + "</b>"]);
   var ls = last(S.sensor.hist);
-  h += '<div class="card"><h3>📡 Capteur</h3>';
-  if (ls) {
+  if (!ls) it.push(["", "Capteur : aucun capteur enregistré."]);
+  else {
     var e = sensorEnd(), p = sensorPlanned(), em = sensorEmla();
-    h += "Posé le <b>" + fmtDT(ls.ts) + "</b>";
-    h += '<div class="big" style="margin-top:6px">Fin de vie : ' + fmtDT(e) + "</div>";
-    h += '<div class="muted">' + (e > now ? "dans " + rel(e - now) : "dépassée de " + rel(now - e)) + "</div>";
-    var pct = Math.min(100, Math.max(0, (now - ls.ts) / (e - ls.ts) * 100));
-    h += '<div class="bar"><i style="width:' + pct + '%"></i></div>';
-    h += '<div style="margin-top:8px">🧴 EMLA : <b>' + fmtDT(em) + "</b><br>🔄 Pose du nouveau : <b>" + fmtDT(p) + "</b></div>";
-  } else h += '<div class="muted">Aucun capteur enregistré.</div>';
-  h += '<button onclick="changeSensor()">Nouveau capteur posé</button></div>';
-
-  var up = upcomingAppts();
-  if (up.length) {
-    h += '<div class="card"><h3>🩺 Prochains rendez-vous</h3>';
-    up.forEach(function (a) { h += "<div>" + fmtD(a.date) + (a.time ? " " + esc(a.time) : "") + " – <b>" + esc(a.title) + "</b></div>"; });
-    h += "</div>";
+    if (now >= e) it.push(["red", "Capteur : fin de vie dépassée depuis " + rel(now - e) + ", à remplacer maintenant."]);
+    else if (now >= p) it.push(["red", "Capteur : poser le nouveau capteur maintenant (fin de vie à " + hhmm(e) + ")."]);
+    else if (now >= em) it.push(["orange", "Capteur : mettre l'EMLA maintenant, pose du nouveau à " + hhmm(p) + "."]);
+    else if (sameDay(em, now) || sameDay(p, now) || sameDay(e, now)) it.push(["orange", "Capteur : EMLA à " + hhmm(em) + ", pose du nouveau à " + hhmm(p) + " (fin de vie à " + hhmm(e) + ")."]);
   }
+  var act = it.filter(function (x) { return x[0]; });
+  h += '<div class="card"><h3>Changement du jour</h3>';
+  if (!act.length) h += '<div class="alert green">Rien à changer aujourd\'hui.</div>';
+  it.forEach(function (x) { h += '<div class="alert ' + x[0] + '">' + x[1] + "</div>"; });
+  var nx = [];
+  if (l && cd > today) nx.push("Prochain cathéter : " + fmtD(cd) + " (site proposé : " + esc(nextSite()) + ")");
+  if (ls && now < sensorEmla()) nx.push("Prochain capteur : pose le " + fmtD(sensorPlanned()) + " à " + hhmm(sensorPlanned()));
+  if (nx.length) h += '<div class="muted">' + nx.join("<br>") + "</div>";
+  h += "</div>";
+
+  h += '<div class="card"><button style="width:100%;font-size:16px;padding:14px;margin:0" onclick="declare()">Déclarer un changement</button></div>';
+
+  h += '<div class="card" onclick="go(\'stock\')"><h3>Stock</h3>';
+  ["cath", "res", "sens"].forEach(function (k) {
+    h += '<div class="row"><span>' + SK[k] + ' :</span><b class="lv-' + stockLevel(k) + '">' + Math.max(remaining(k), 0) + "</b></div>";
+  });
+  var red = ["cath", "res", "sens"].filter(function (k) { return stockLevel(k) !== "green"; });
+  if (red.length) h += '<div class="muted" style="margin-top:6px">Rupture prévue bientôt : ' + red.map(function (k) { return SK[k]; }).join(", ") + "</div>";
+  h += "</div>";
+
+  var t = ymd(new Date()), lim = ymd(new Date(now + 30 * DAY));
+  var nr = S.appts.filter(function (a) { return !a.done && a.date >= t && a.date <= lim; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; })[0];
+  if (nr) h += '<div class="card"><h3>Prochain rendez-vous</h3><b>' + esc(nr.title) + "</b><br>" + fmtD(nr.date) + (nr.time ? " à " + esc(nr.time) : "") + "</div>";
   $("#app").innerHTML = h;
-}
-function upcomingAppts() {
-  var t = ymd(new Date());
-  return S.appts.filter(function (a) { return a.date >= t; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; }).slice(0, 4);
 }
 
 /* ---------- Actions cycles ---------- */
-function siteOpts(cur) {
-  var o = S.cath.sites.slice();
-  return o;
+function declare() {
+  openModal('<h3>Déclarer un changement</h3>' +
+    '<button style="width:100%;margin:6px 0" onclick="changeCath()">Cathéter</button>' +
+    '<button style="width:100%;margin:6px 0" onclick="changeRes()">Réservoir seul</button>' +
+    '<button style="width:100%;margin:6px 0" onclick="changeSensor()">Capteur</button>' +
+    '<button class="sec" style="width:100%;margin:6px 0" onclick="closeModal()">Annuler</button>');
 }
+function noonOf(v) { var t = parseYmd(v).getTime() + 12 * HOUR; return t; }
 function changeCath() {
   form("Changement de cathéter", [
-    { k: "ts", l: "Date et heure", t: "datetime-local", v: toInput(Date.now()) },
-    { k: "site", l: "Site", t: "select", o: siteOpts(), v: nextSite() },
+    { k: "d", l: "Date", t: "date", v: ymd(new Date()) },
+    { k: "site", l: "Site", t: "select", o: S.cath.sites.slice(), v: nextSite() },
     { k: "unpl", l: "Changement imprévu (décollé, douleur, dysfonctionnement…)", t: "check", v: false },
     { k: "res", l: "Réservoir changé en même temps", t: "check", v: true },
     { k: "note", l: "Note (rougeur, saignement…)", t: "text" }
   ], function (v) {
-    var ts = fromInput(v.ts);
-    if (isNaN(ts)) { alert("Date invalide"); return false; }
-    S.cath.hist.push({ ts: ts, site: v.site, unplanned: v.unpl, note: v.note });
+    if (!v.d) { alert("Date invalide"); return false; }
+    var ts = noonOf(v.d);
+    S.cath.hist.push({ ts: ts, at: Date.now(), site: v.site, unplanned: v.unpl, note: v.note });
     sortHist(S.cath.hist);
-    if (v.res) { S.res.hist.push({ ts: ts }); sortHist(S.res.hist); }
+    if (v.res) { S.res.hist.push({ ts: ts, at: Date.now() }); sortHist(S.res.hist); }
     save();
   });
 }
 function changeRes() {
   form("Changement de réservoir seul", [
-    { k: "ts", l: "Date et heure", t: "datetime-local", v: toInput(Date.now()) }
+    { k: "d", l: "Date", t: "date", v: ymd(new Date()) }
   ], function (v) {
-    var ts = fromInput(v.ts);
-    if (isNaN(ts)) { alert("Date invalide"); return false; }
-    S.res.hist.push({ ts: ts }); sortHist(S.res.hist); save();
+    if (!v.d) { alert("Date invalide"); return false; }
+    S.res.hist.push({ ts: noonOf(v.d), at: Date.now() }); sortHist(S.res.hist); save();
   });
 }
 function changeSensor() {
@@ -410,8 +407,41 @@ function changeSensor() {
   ], function (v) {
     var ts = fromInput(v.ts);
     if (isNaN(ts)) { alert("Date invalide"); return false; }
-    S.sensor.hist.push({ ts: ts, unplanned: v.unpl, note: v.note });
+    S.sensor.hist.push({ ts: ts, at: Date.now(), unplanned: v.unpl, note: v.note });
     sortHist(S.sensor.hist); save();
+  });
+}
+function findHist(t, id) {
+  var L = t === "cath" ? S.cath.hist : t === "res" ? S.res.hist : S.sensor.hist;
+  return { L: L, r: L.filter(function (x) { return x.id === id; })[0] };
+}
+function editHist(t, id) {
+  var f = findHist(t, id), r = f.r;
+  if (!r) { alert("Entrée introuvable."); return; }
+  var fields = [];
+  if (t === "sens") fields.push({ k: "ts", l: "Date et heure", t: "datetime-local", v: toInput(r.ts) });
+  else fields.push({ k: "d", l: "Date", t: "date", v: ymd(new Date(r.ts)) });
+  if (t === "cath") {
+    var o = S.cath.sites.slice();
+    if (r.site && o.indexOf(r.site) < 0) o.push(r.site);
+    fields.push({ k: "site", l: "Site", t: "select", o: o, v: r.site });
+  }
+  if (t !== "res") {
+    fields.push({ k: "unpl", l: "Changement imprévu", t: "check", v: !!r.unplanned });
+    fields.push({ k: "note", l: "Note", t: "text", v: r.note || "" });
+  }
+  fields.push({ k: "del", l: "Supprimer cette entrée", t: "check", v: false });
+  form("Modifier l'historique", fields, function (v) {
+    if (v.del) {
+      if (!confirm("Supprimer cette entrée ?")) return false;
+      var i = f.L.indexOf(r); f.L.splice(i, 1); save(); return;
+    }
+    var ts = t === "sens" ? fromInput(v.ts) : (v.d ? (sameDay(noonOf(v.d), r.ts) ? r.ts : noonOf(v.d)) : NaN);
+    if (isNaN(ts)) { alert("Date invalide"); return false; }
+    r.ts = ts;
+    if (t === "cath") r.site = v.site;
+    if (t !== "res") { r.unplanned = v.unpl; r.note = v.note; }
+    sortHist(f.L); save();
   });
 }
 
@@ -421,18 +451,40 @@ function renderAgenda() {
   photoAll(function (all) { PHOTOS = all; drawAgenda(); });
 }
 function dayEvents(ds) {
-  var a = parseYmd(ds).getTime(), b = a + DAY, ev = [];
-  S.cath.hist.forEach(function (h) { if (h.ts >= a && h.ts < b) ev.push({ k: "cath", ts: h.ts, txt: "Cathéter changé : " + h.site + (h.unplanned ? " (imprévu)" : "") + (h.note ? " – " + h.note : "") }); });
-  S.res.hist.forEach(function (h) { if (h.ts >= a && h.ts < b) ev.push({ k: "res", ts: h.ts, txt: "Réservoir changé" }); });
-  S.sensor.hist.forEach(function (h) { if (h.ts >= a && h.ts < b) ev.push({ k: "sens", ts: h.ts, txt: "Capteur posé" + (h.unplanned ? " (imprévu)" : "") + (h.note ? " – " + h.note : "") }); });
+  var a = parseYmd(ds).getTime(), b = addDays(a, 1), ev = [], now = Date.now();
+  S.cath.hist.forEach(function (h) { if (h.ts >= a && h.ts < b) ev.push({ ts: h.ts, nt: 1, ref: ["cath", h.id], txt: "Cathéter changé : " + h.site + (h.unplanned ? " (imprévu)" : "") + (h.note ? " – " + h.note : "") }); });
+  S.res.hist.forEach(function (h) { if (h.ts >= a && h.ts < b) ev.push({ ts: h.ts, nt: 1, ref: ["res", h.id], txt: "Réservoir changé" }); });
+  S.sensor.hist.forEach(function (h) { if (h.ts >= a && h.ts < b) ev.push({ ts: h.ts, ref: ["sens", h.id], txt: "Capteur posé" + (h.unplanned ? " (imprévu)" : "") + (h.note ? " – " + h.note : "") }); });
   var cd = cathDue();
-  if (cd && cd >= a && cd < b && cd > Date.now()) ev.push({ k: "plan", ts: cd, txt: "Changement de cathéter prévu (site proposé : " + nextSite() + ")" });
+  if (cd && cd === a && cd >= dayStart(now)) ev.push({ ts: cd, nt: 1, txt: "Changement de cathéter prévu (site proposé : " + nextSite() + ")" });
   var em = sensorEmla(), pp = sensorPlanned(), se = sensorEnd();
-  if (em && em >= a && em < b && em > Date.now()) ev.push({ k: "plan", ts: em, txt: "🧴 EMLA à mettre" });
-  if (pp && pp >= a && pp < b && pp > Date.now()) ev.push({ k: "plan", ts: pp, txt: "🔄 Pose du nouveau capteur" });
-  if (se && se >= a && se < b && se > Date.now()) ev.push({ k: "plan", ts: se, txt: "Fin de vie du capteur actuel" });
+  if (em && em >= a && em < b && em > now) ev.push({ ts: em, txt: "EMLA à mettre" });
+  if (pp && pp >= a && pp < b && pp > now) ev.push({ ts: pp, txt: "Pose du nouveau capteur" });
+  if (se && se >= a && se < b && se > now) ev.push({ ts: se, txt: "Fin de vie du capteur actuel" });
   ev.sort(function (x, y) { return x.ts - y.ts; });
   return ev;
+}
+/* Lignes continues : le cathéter est "en place" du jour du changement jusqu'au jour du suivant */
+function cathSeg(a) {
+  var H = S.cath.hist;
+  for (var i = 0; i < H.length; i++) {
+    var s = dayStart(H[i].ts), e = i < H.length - 1 ? dayStart(H[i + 1].ts) : addDays(H[i].ts, S.cath.every);
+    if (s <= a && a < e) return { s: s === a, e: addDays(a, 1) >= e };
+  }
+  return null;
+}
+function sensSeg(a) {
+  var H = S.sensor.hist;
+  for (var i = 0; i < H.length; i++) {
+    var s = dayStart(H[i].ts), e = addDays(H[i].ts + S.sensor.life * DAY, 1);
+    if (i < H.length - 1) e = Math.min(e, dayStart(H[i + 1].ts));
+    if (s <= a && a < e) return { s: s === a, e: addDays(a, 1) >= e };
+  }
+  return null;
+}
+function lnBar(seg, c, label, showLabel) {
+  if (!seg) return '<div class="ln sp"></div>';
+  return '<div class="ln ' + c + (seg.s ? " s" : "") + (seg.e ? " e" : "") + '">' + ((seg.s || showLabel) ? label : "&nbsp;") + "</div>";
 }
 function drawAgenda() {
   var y = CALM.getFullYear(), m = CALM.getMonth();
@@ -442,21 +494,18 @@ function drawAgenda() {
   for (var i = 0; i < off; i++) h += "<div></div>";
   var today = ymd(new Date());
   for (var d = 1; d <= nd; d++) {
-    var ds = y + "-" + p2(m + 1) + "-" + p2(d);
-    var ev = dayEvents(ds), dots = "", cls = "d";
-    if (ds === today) cls += " today";
-    if (ds === SELDAY) cls += " sel";
-    if (activeIll(ds).length) cls += " ill";
-    if (ev.some(function (e) { return e.k === "cath"; })) dots += '<span class="dot" style="background:#2f6fed"></span>';
-    if (ev.some(function (e) { return e.k === "sens"; })) dots += '<span class="dot" style="background:#2aa65a"></span>';
-    if (ev.some(function (e) { return e.k === "plan"; })) dots += '<span class="dot" style="background:#f09a1a"></span>';
-    if (S.appts.some(function (a) { return a.date === ds; })) dots += '<span class="dot" style="background:#8e44ad"></span>';
-    var dd = S.days[ds];
-    if (dd && ((dd.note && dd.note.trim()) || (dd.tags && dd.tags.length))) dots += '<span class="dot" style="background:#888"></span>';
-    if (PHOTOS.some(function (p) { return p.day === ds; })) dots += "📷";
-    h += '<div class="' + cls + '" onclick="selDay(\'' + ds + '\')">' + d + "<br>" + dots + "</div>";
+    var ds = y + "-" + p2(m + 1) + "-" + p2(d), a = new Date(y, m, d).getTime(), col = (off + d - 1) % 7, sl = (col === 0 || d === 1);
+    var cls = "d" + (ds === today ? " today" : "") + (ds === SELDAY ? " sel" : "") + (activeIll(ds).length ? " ill" : "");
+    h += '<div class="' + cls + '" onclick="selDay(\'' + ds + '\')"><div class="n">' + d + "</div>";
+    h += lnBar(cathSeg(a), "c1", "Cathéter", sl) + lnBar(sensSeg(a), "c2", "Capteur", sl);
+    if (S.appts.some(function (x) { return x.date === ds; })) h += lnBar({ s: true, e: true }, "c3", "RDV", sl);
+    var dd = S.days[ds], ic = "";
+    if (dd && ((dd.note && dd.note.trim()) || (dd.tags && dd.tags.length))) ic += "📝";
+    if (PHOTOS.some(function (p) { return p.day === ds; })) ic += "📷";
+    if (ic) h += '<div class="ic">' + ic + "</div>";
+    h += "</div>";
   }
-  h += '</div><div class="muted" style="margin-top:6px"><span class="dot" style="background:#2f6fed"></span>cathéter <span class="dot" style="background:#2aa65a"></span>capteur <span class="dot" style="background:#f09a1a"></span>prévu <span class="dot" style="background:#8e44ad"></span>rdv <span class="dot" style="background:#888"></span>note</div></div>';
+  h += "</div></div>";
   h += dayRecap(SELDAY);
   $("#app").innerHTML = h;
 }
@@ -479,26 +528,28 @@ function dayRecap(ds) {
   var dd = S.days[ds] || { note: "", tags: [] };
   var h = '<div class="card"><h3>' + fmtD(ds) + "</h3>";
   var s = siteAt(ds);
-  h += "<div>💉 <b>Cathéter :</b> " + (s ? esc(s.site) + ' <span class="muted">(posé ' + fmtDT(s.ts) + ")</span>" : "non renseigné") + "</div>";
+  h += "<div><b>Cathéter :</b> " + (s ? esc(s.site) + ' <span class="muted">(changé le ' + fmtD(s.ts) + ")</span>" : "non renseigné") + "</div>";
   var ins = insAt(ds);
-  h += "<div>📊 <b>Ratios :</b> ";
+  h += "<div><b>Ratios :</b> ";
   if (ins) h += "matin " + esc(ins.m) + " · midi " + esc(ins.mi) + " · après-midi " + esc(ins.a) + " · soir " + esc(ins.s) + ' <span class="muted">(depuis le ' + fmtD(ins.date) + ")</span>";
   else h += "non renseignés";
   h += "</div>";
   var ill = activeIll(ds);
-  if (ill.length) h += "<div>🤒 <b>Maladie :</b> " + ill.map(function (i) { return esc(i.name); }).join(", ") + "</div>";
+  if (ill.length) h += "<div><b>Maladie :</b> " + ill.map(function (i) { return esc(i.name); }).join(", ") + "</div>";
   S.appts.filter(function (a) { return a.date === ds; }).forEach(function (a) {
-    h += "<div>🩺 <b>RDV :</b> " + esc(a.title) + (a.time ? " à " + esc(a.time) : "") + (a.note ? " – " + esc(a.note) : "") + "</div>";
+    h += "<div><b>RDV :</b> " + esc(a.title) + (a.time ? " à " + esc(a.time) : "") + (a.note ? " – " + esc(a.note) : "") + (a.done ? " ✓" : "") + "</div>";
   });
   var ev = dayEvents(ds);
   if (ev.length) {
     h += "<div style='margin-top:6px'><b>Événements</b></div>";
-    ev.forEach(function (e) { h += "<div class='muted'>" + p2(new Date(e.ts).getHours()) + "h" + p2(new Date(e.ts).getMinutes()) + " – " + esc(e.txt) + "</div>"; });
+    ev.forEach(function (e) {
+      h += "<div class='muted'>" + (e.nt ? "" : hhmm(e.ts) + " – ") + esc(e.txt) + (e.ref ? " <a href=\"#\" onclick=\"editHist('" + e.ref[0] + "','" + e.ref[1] + "');return false\">✎ modifier</a>" : "") + "</div>";
+    });
   }
   h += "<div style='margin-top:8px'><b>Tags</b></div>";
   (dd.tags || []).forEach(function (t, i) { h += '<span class="pill">' + esc(t) + ' <a href="#" onclick="rmTag(' + i + ');return false">✕</a></span>'; });
   h += '<div><button class="sec small" onclick="addTag()">+ Tag</button> ';
-  ["🎂 Anniversaire", "🍰 Goûter", "⚽ Sport", "🎉 Fête"].forEach(function (t, i) { h += '<button class="sec small" onclick="quickTag(' + i + ')">' + t + "</button>"; });
+  QT.forEach(function (t, i) { h += '<button class="sec small" onclick="quickTag(' + i + ')">' + t + "</button>"; });
   h += "</div>";
   h += '<label>Note du jour</label><textarea id="daynote" rows="4" onchange="saveNote()">' + esc(dd.note || "") + "</textarea>";
   h += "<div style='margin-top:8px'><b>Photos</b></div><div class='photos'>";
@@ -506,13 +557,12 @@ function dayRecap(ds) {
     h += '<img src="' + p.data + '" onclick="viewPhoto(\'' + p.id + '\')">';
   });
   h += '</div><input type="file" id="pf" accept="image/*" style="display:none" onchange="addPhoto(this)"><button class="sec small" onclick="document.getElementById(\'pf\').click()">📷 Ajouter une photo</button>';
-  h += '<div style="margin-top:6px"><button class="small" onclick="addAppt(\'' + ds + '\')">+ RDV ce jour</button> <button class="sec small" onclick="changeCath()">Cathéter</button></div></div>';
+  h += '<div style="margin-top:6px"><button class="small" onclick="addAppt(\'' + ds + '\')">+ RDV ce jour</button> <button class="sec small" onclick="declare()">Déclarer un changement</button></div></div>';
   return h;
 }
 var QT = ["🎂 Anniversaire", "🍰 Goûter", "⚽ Sport", "🎉 Fête"];
 function dayObj() { if (!S.days[SELDAY]) S.days[SELDAY] = { note: "", tags: [] }; return S.days[SELDAY]; }
-function saveNote() { dayObj().note = $("#daynote").value; save(); drawAgendaSoft(); }
-function drawAgendaSoft() { /* ne recharge pas pour ne pas perdre le focus */ }
+function saveNote() { dayObj().note = $("#daynote").value; save(); }
 function addTag() {
   form("Nouveau tag", [{ k: "t", l: "Tag (ex : sortie piscine, contrôle...)", t: "text" }], function (v) {
     if (!v.t.trim()) return false;
@@ -544,55 +594,83 @@ function viewPhoto(id) {
 function delPhoto(id) { if (confirm("Supprimer cette photo ?")) photoDel(id, function () { S.tomb[id] = Date.now(); save(); closeModal(); render(); }); }
 
 /* ---------- Stock ---------- */
+function ddmm(ds) { return ds.slice(8, 10) + "/" + ds.slice(5, 7); }
 function renderStock() {
-  var h = '<div class="card"><h3>📦 Stock (Mio Advance / Orkyn)</h3><div class="muted">Alerte quand la rupture est prévue dans moins de ' + S.stock.alertH + " h (délai de livraison), en tenant compte des livraisons prévues.</div></div>";
+  var h = '<div class="card"><h3>Stock</h3>';
   ["cath", "res", "sens"].forEach(function (k) {
-    var lv = stockLevel(k), end = runout(k), rem = Math.max(remaining(k), 0);
-    h += '<div class="alert ' + lv + '"><b>' + SK[k] + "</b><br>En réserve (hors celui en cours) : <b>" + rem + "</b><br>Rupture prévue : <b>" + fmtDT(end) + "</b> <span class='muted'>(cycle " + everyOf(k) + " j)</span>";
-    h += '<br><button class="sec small" onclick="invent(\'' + k + '\')">Corriger la quantité</button></div>';
+    var lv = stockLevel(k);
+    h += '<div class="row"><span>' + SK[k] + ' :</span><b class="lv-' + lv + '">' + Math.max(remaining(k), 0) + "</b></div>";
+    if (lv !== "green") { var left = runout(k) - Date.now(); h += '<div class="muted" style="margin-bottom:4px">Rupture prévue ' + (left < 0 ? "déjà atteinte" : "dans " + rel(left)) + (lv === "red" ? " : commander (livraison 48 h)" : "") + "</div>"; }
   });
-  h += '<div class="card"><h3>🚚 Livraisons prévues</h3>';
-  var ds = S.stock.deliv.map(function (d, i) { return { d: d, i: i }; }).filter(function (x) { return !x.d.done; }).sort(function (a, b) { return a.d.date < b.d.date ? -1 : 1; });
-  if (!ds.length) h += '<div class="muted">Aucune livraison prévue.</div>';
-  ds.forEach(function (x) {
-    h += '<div class="row"><div>' + fmtD(x.d.date) + " – " + x.d.qty + " × " + SK[x.d.item] + '</div><div><button class="small" onclick="recvDeliv(' + x.i + ')">Reçue</button><button class="sec small" onclick="delDeliv(' + x.i + ')">✕</button></div></div>';
+  h += '<button class="sec small" onclick="invent()">Corriger le stock</button></div>';
+
+  h += '<div class="card"><h3>Livraisons prévues</h3>';
+  var groups = {};
+  S.stock.deliv.forEach(function (d) { if (!d.done) (groups[d.date] = groups[d.date] || []).push(d); });
+  var dates = Object.keys(groups).sort();
+  if (!dates.length) h += '<div class="muted">Aucune livraison prévue.</div>';
+  dates.forEach(function (dt) {
+    h += '<div class="alert"><b>' + ddmm(dt) + "</b> pour :";
+    ["sens", "cath", "res"].forEach(function (k) {
+      groups[dt].filter(function (d) { return d.item === k; }).forEach(function (d) { h += "<div>" + d.qty + " " + SKP[k] + "</div>"; });
+    });
+    h += '<button class="small" onclick="recvGroup(\'' + dt + '\')">Reçue</button><button class="sec small" onclick="delGroup(\'' + dt + '\')">Supprimer</button></div>';
   });
   h += '<button onclick="addDeliv()">+ Livraison prévue</button></div>';
   h += '<div class="card"><button class="sec" onclick="stockSettings()">Réglages du stock</button></div>';
   $("#app").innerHTML = h;
 }
-function invent(k) {
-  form("Quantité en réserve – " + SK[k], [
-    { k: "q", l: "Nombre d'unités en réserve (sans compter celui en cours d'utilisation)", t: "number", v: Math.max(remaining(k), 0) }
+function invent() {
+  form("Corriger le stock", [
+    { k: "sens", l: SK.sens + " (en réserve, sans celui en cours)", t: "number", v: Math.max(remaining("sens"), 0) },
+    { k: "cath", l: SK.cath, t: "number", v: Math.max(remaining("cath"), 0) },
+    { k: "res", l: SK.res, t: "number", v: Math.max(remaining("res"), 0) }
   ], function (v) {
-    var q = parseInt(v.q, 10);
-    if (isNaN(q) || q < 0) { alert("Nombre invalide"); return false; }
-    S.stock.items[k] = { qty: q, asOf: Date.now() }; save();
+    var q = {};
+    for (var i = 0, ks = ["sens", "cath", "res"]; i < ks.length; i++) {
+      q[ks[i]] = parseInt(v[ks[i]], 10);
+      if (isNaN(q[ks[i]]) || q[ks[i]] < 0) { alert("Nombre invalide"); return false; }
+    }
+    var now = Date.now();
+    ["sens", "cath", "res"].forEach(function (k) { S.stock.items[k] = { qty: q[k], asOf: now }; });
+    save();
   });
 }
 function addDeliv() {
-  var tomorrow = ymd(new Date(Date.now() + DAY));
   form("Livraison prévue", [
-    { k: "date", l: "Date de livraison", t: "date", v: tomorrow },
-    { k: "item", l: "Article", t: "select", o: [["cath", SK.cath], ["res", SK.res], ["sens", SK.sens]], v: "cath" },
-    { k: "qty", l: "Quantité", t: "number", v: 10 }
+    { k: "date", l: "Date de livraison", t: "date", v: ymd(new Date(Date.now() + DAY)) },
+    { k: "sens", l: "Capteurs", t: "number", v: 0 },
+    { k: "cath", l: "Cathéters", t: "number", v: 0 },
+    { k: "res", l: "Réservoirs", t: "number", v: 0 }
   ], function (v) {
-    var q = parseInt(v.qty, 10);
-    if (!v.date || isNaN(q) || q <= 0) { alert("Date ou quantité invalide"); return false; }
-    S.stock.deliv.push({ date: v.date, item: v.item, qty: q, done: false }); save();
+    if (!v.date) { alert("Date requise"); return false; }
+    var n = 0;
+    ["sens", "cath", "res"].forEach(function (k) {
+      var q = parseInt(v[k], 10);
+      if (!isNaN(q) && q > 0) { S.stock.deliv.push({ date: v.date, item: k, qty: q, done: false }); n++; }
+    });
+    if (!n) { alert("Indique au moins une quantité."); return false; }
+    save();
   });
 }
-function recvDeliv(i) {
-  var d = S.stock.deliv[i], k = d.item;
-  var rem = Math.max(remaining(k), 0);
-  S.stock.items[k] = { qty: rem + d.qty, asOf: Date.now() };
-  d.done = true; save(); render();
+function recvGroup(dt) {
+  var now = Date.now();
+  S.stock.deliv.filter(function (d) { return d.date === dt && !d.done; }).forEach(function (d) {
+    var rem = Math.max(remaining(d.item), 0);
+    S.stock.items[d.item] = { qty: rem + d.qty, asOf: now };
+  });
+  S.stock.deliv = S.stock.deliv.filter(function (d) { return d.date !== dt || d.done; });
+  save(); render();
 }
-function delDeliv(i) { confirmDo("Supprimer cette livraison prévue ?", function () { S.stock.deliv.splice(i, 1); }); }
+function delGroup(dt) {
+  confirmDo("Supprimer cette livraison prévue ?", function () {
+    S.stock.deliv = S.stock.deliv.filter(function (d) { return d.date !== dt || d.done; });
+  });
+}
 function stockSettings() {
   form("Réglages du stock", [
     { k: "a", l: "Délai d'alerte (heures avant rupture)", t: "number", v: S.stock.alertH },
-    { k: "re", l: "Durée de vie d'un réservoir (jours)", t: "number", v: S.res.every }
+    { k: "re", l: "Durée d'utilisation d'un réservoir (jours)", t: "number", v: S.res.every }
   ], function (v) {
     var a = parseInt(v.a, 10), r = parseInt(v.re, 10);
     if (isNaN(a) || a < 1 || isNaN(r) || r < 1) { alert("Valeurs invalides"); return false; }
@@ -602,33 +680,35 @@ function stockSettings() {
 
 /* ---------- Suivis ---------- */
 function renderSuivis() {
-  var h = '<div class="card"><h3>✅ Check-list des suivis</h3>';
+  var h = '<div class="card"><h3>Check-list des suivis</h3>';
   S.checks.forEach(function (c, i) {
     var inf = checkInfo(c);
-    h += '<div class="alert ' + inf.lvl + '"><b>' + esc(c.name) + "</b> <span class='muted'>(tous les " + c.freq + " mois)</span><br>Dernier : " + (c.last ? fmtD(c.last) : "—") + " · <b>" + inf.txt + "</b><br>";
-    h += '<button class="small" onclick="checkToday(' + i + ')">Fait aujourd\'hui</button><button class="sec small" onclick="editCheck(' + i + ')">Modifier</button></div>';
+    h += '<div class="alert ' + inf.lvl + '"><b>' + esc(c.name) + "</b> <span class='muted'>(tous les " + c.freq + " mois)</span><br>Dernier : " + (c.last ? fmtD(c.last) : "—") + " · <b>" + inf.since + "</b><br>";
+    h += "Prochain rdv : <b>" + (inf.next ? fmtD(inf.next.date) + (inf.next.time ? " " + esc(inf.next.time) : "") : "aucun") + "</b>";
+    if (inf.conf) h += '<div style="margin-top:6px">RDV du ' + fmtD(inf.conf.date) + ' : <button class="small" onclick="confirmAppt(\'' + inf.conf.id + '\')">Il a eu lieu ✓</button><button class="sec small" onclick="delAppt(\'' + inf.conf.id + '\')">Annuler ce rdv</button></div>';
+    h += '<div><button class="sec small" onclick="editCheck(' + i + ')">Modifier</button></div></div>';
   });
   h += '<button onclick="editCheck(-1)">+ Ajouter un suivi</button></div>';
 
-  h += '<div class="card"><h3>📞 Rappels</h3>';
+  h += '<div class="card"><h3>Aide-mémoire</h3>';
   var rs = S.reminders.map(function (r, i) { return { r: r, i: i }; }).sort(function (a, b) { return a.r.date < b.r.date ? -1 : 1; });
-  if (!rs.length) h += '<div class="muted">Aucun rappel. Un rappel Orkyn est créé automatiquement à chaque RDV diabétologue.</div>';
+  var today = ymd(new Date());
+  if (!rs.length) h += '<div class="muted">Rien pour l\'instant. Un aide-mémoire "prendre rdv avec l\'infirmier Orkyn" est créé automatiquement quand tu saisis un rdv diabétologue.</div>';
   rs.forEach(function (x) {
-    h += '<div class="row"><div' + (x.r.done ? ' style="text-decoration:line-through;opacity:.5"' : "") + ">" + fmtD(x.r.date) + "<br>" + esc(x.r.text) + '</div><div><button class="small" onclick="togRem(' + x.i + ')">' + (x.r.done ? "↩" : "Fait") + '</button><button class="sec small" onclick="delRem(' + x.i + ')">✕</button></div></div>';
+    var due = !x.r.done && x.r.date <= today;
+    h += '<div class="row"><div' + (x.r.done ? ' style="text-decoration:line-through;opacity:.5"' : due ? ' style="color:#d93a3a"' : "") + ">À partir du " + fmtD(x.r.date) + "<br>" + esc(x.r.text) + '</div><div><button class="small" onclick="togRem(' + x.i + ')">' + (x.r.done ? "↩" : "Fait") + '</button><button class="sec small" onclick="delRem(' + x.i + ')">✕</button></div></div>';
   });
   h += "</div>";
 
-  h += '<div class="card"><h3>🩺 Rendez-vous</h3>';
-  var ap = S.appts.map(function (a, i) { return { a: a, i: i }; }).sort(function (x, y) { return x.a.date < y.a.date ? -1 : 1; });
-  var t = ymd(new Date());
+  h += '<div class="card"><h3>Rendez-vous à venir</h3>';
+  var ap = S.appts.filter(function (a) { return !a.done; }).sort(function (x, y) { return x.date < y.date ? -1 : 1; });
   if (!ap.length) h += '<div class="muted">Aucun rendez-vous.</div>';
-  ap.forEach(function (x) {
-    var past = x.a.date < t;
-    h += '<div class="row"><div' + (past ? ' style="opacity:.5"' : "") + ">" + fmtD(x.a.date) + (x.a.time ? " " + esc(x.a.time) : "") + "<br><b>" + esc(x.a.title) + "</b>" + (x.a.note ? "<br><span class='muted'>" + esc(x.a.note) + "</span>" : "") + '</div><div><button class="sec small" onclick="delAppt(' + x.i + ')">✕</button></div></div>';
+  ap.forEach(function (a) {
+    h += '<div class="row"><div>' + fmtD(a.date) + (a.time ? " " + esc(a.time) : "") + "<br><b>" + esc(a.title) + "</b>" + (a.note ? "<br><span class='muted'>" + esc(a.note) + "</span>" : "") + '</div><div><button class="sec small" onclick="addAppt(null,\'' + a.id + '\')">Modifier</button><button class="sec small" onclick="delAppt(\'' + a.id + '\')">✕</button></div></div>';
   });
   h += '<button onclick="addAppt()">+ Rendez-vous</button></div>';
 
-  h += '<div class="card"><h3>📝 Mémo médical (questions à poser)</h3>';
+  h += '<div class="card"><h3>Mémo médical (questions à poser)</h3>';
   if (!S.memo.length) h += '<div class="muted">Rien pour l\'instant.</div>';
   S.memo.forEach(function (m, i) {
     h += '<div class="row"><label style="margin:0;flex:1"><input type="checkbox" ' + (m.done ? "checked" : "") + ' onchange="togMemo(' + i + ')"> <span' + (m.done ? ' style="text-decoration:line-through;opacity:.5"' : "") + ">" + esc(m.text) + '</span></label><button class="sec small" onclick="delMemo(' + i + ')">✕</button></div>';
@@ -636,7 +716,6 @@ function renderSuivis() {
   h += '<button onclick="addMemo()">+ Ajouter</button></div>';
   $("#app").innerHTML = h;
 }
-function checkToday(i) { S.checks[i].last = ymd(new Date()); save(); render(); }
 function editCheck(i) {
   var c = i >= 0 ? S.checks[i] : { name: "", freq: 12, last: "" };
   form(i >= 0 ? "Modifier le suivi" : "Nouveau suivi", [
@@ -648,35 +727,58 @@ function editCheck(i) {
     if (v.del && i >= 0) { S.checks.splice(i, 1); save(); return; }
     var f = parseInt(v.freq, 10);
     if (!v.name.trim() || isNaN(f) || f < 1) { alert("Nom ou fréquence invalide"); return false; }
-    var o = { name: v.name.trim(), freq: f, last: v.last || null };
+    var o = { id: i >= 0 ? c.id : "chk-" + newId(), u: i >= 0 ? c.u : 0, name: v.name.trim(), freq: f, last: v.last || null };
     if (i >= 0) S.checks[i] = o; else S.checks.push(o);
     save();
   });
 }
-function addAppt(date) {
-  form("Rendez-vous", [
-    { k: "title", l: "Titre (ex : Diabétologue)", t: "text" },
-    { k: "date", l: "Date", t: "date", v: date || ymd(new Date()) },
-    { k: "time", l: "Heure (facultatif)", t: "time" },
-    { k: "note", l: "Note", t: "text" },
-    { k: "diab", l: "C'est un rdv diabétologue (créer le rappel Orkyn)", t: "check", v: false },
-    { k: "lead", l: "Rappel Orkyn : nombre de jours avant", t: "number", v: S.orkynLead }
+function addAppt(date, id) {
+  var a = id ? S.appts.filter(function (x) { return x.id === id; })[0] : null;
+  var opts = [["", "Aucun (autre rdv)"]].concat(S.checks.map(function (c) { return [c.id, c.name]; }));
+  form(a ? "Modifier le rendez-vous" : "Rendez-vous", [
+    { k: "chk", l: "Suivi concerné (met à jour la check-list)", t: "select", o: opts, v: a ? (a.chk || "") : "" },
+    { k: "title", l: "Titre (facultatif si un suivi est choisi)", t: "text", v: a ? a.title : "" },
+    { k: "date", l: "Date", t: "date", v: a ? a.date : (date || ymd(new Date())) },
+    { k: "time", l: "Heure (facultatif)", t: "time", v: a ? a.time : "" },
+    { k: "note", l: "Note", t: "text", v: a ? a.note : "" },
+    { k: "lead", l: "Si c'est le diabétologue : aide-mémoire Orkyn, nombre de jours avant", t: "number", v: S.orkynLead }
   ], function (v) {
-    if (!v.title.trim() || !v.date) { alert("Titre et date requis"); return false; }
-    S.appts.push({ title: v.title.trim(), date: v.date, time: v.time, note: v.note });
-    if (v.diab) {
+    var ck = S.checks.filter(function (c) { return c.id === v.chk; })[0];
+    var title = v.title.trim() || (ck ? ck.name : "");
+    if (!title || !v.date) { alert("Titre (ou suivi) et date requis"); return false; }
+    var rec = a || { id: newId() };
+    rec.title = title; rec.date = v.date; rec.time = v.time; rec.note = v.note; rec.chk = v.chk || "";
+    if (!a) { rec.done = false; S.appts.push(rec); }
+    if (ck && /diab/i.test(ck.name)) {
       var lead = parseInt(v.lead, 10);
       if (isNaN(lead) || lead < 0) lead = S.orkynLead;
       S.orkynLead = lead;
       var d = parseYmd(v.date); d.setDate(d.getDate() - lead);
-      S.reminders.push({ date: ymd(d), text: "Prendre RDV avec Orkyn avant le RDV diabétologue du " + fmtD(v.date), done: false });
+      var txt = "Prévoir un rdv avec l'infirmier Orkyn avant le RDV diabétologue du " + fmtD(v.date);
+      var ex = S.reminders.filter(function (r) { return r.ref === rec.id; })[0];
+      if (ex) { ex.date = ymd(d); ex.text = txt; }
+      else S.reminders.push({ ref: rec.id, date: ymd(d), text: txt, done: false });
     }
     save();
   });
 }
-function delAppt(i) { confirmDo("Supprimer ce rendez-vous ?", function () { S.appts.splice(i, 1); }); }
+function delAppt(id) {
+  confirmDo("Supprimer ce rendez-vous ?", function () {
+    S.appts = S.appts.filter(function (a) { return a.id !== id; });
+    S.reminders = S.reminders.filter(function (r) { return r.ref !== id; });
+  });
+}
+function confirmAppt(id) {
+  var a = S.appts.filter(function (x) { return x.id === id; })[0];
+  if (!a) return;
+  a.done = true;
+  var c = S.checks.filter(function (x) { return x.id === a.chk; })[0];
+  if (c && (!c.last || a.date > c.last)) c.last = a.date;
+  S.reminders.forEach(function (r) { if (r.ref === a.id) r.done = true; });
+  save(); render();
+}
 function togRem(i) { S.reminders[i].done = !S.reminders[i].done; save(); render(); }
-function delRem(i) { confirmDo("Supprimer ce rappel ?", function () { S.reminders.splice(i, 1); }); }
+function delRem(i) { confirmDo("Supprimer cet aide-mémoire ?", function () { S.reminders.splice(i, 1); }); }
 function addMemo() {
   form("Mémo", [{ k: "t", l: "Question / note", t: "text" }], function (v) {
     if (!v.t.trim()) return false;
@@ -687,8 +789,23 @@ function togMemo(i) { S.memo[i].done = !S.memo[i].done; save(); render(); }
 function delMemo(i) { S.memo.splice(i, 1); save(); render(); }
 
 /* ---------- Plus ---------- */
+var HALL = false;
+function histCard() {
+  var h = '<div class="card"><h3>Historiques (corriger une erreur)</h3>';
+  [["cath", "Cathéters", S.cath.hist], ["res", "Réservoirs", S.res.hist], ["sens", "Capteurs", S.sensor.hist]].forEach(function (g) {
+    var l = g[2].slice().reverse();
+    if (!HALL) l = l.slice(0, 5);
+    h += "<div style='margin-top:8px'><b>" + g[1] + "</b></div>";
+    if (!l.length) h += '<div class="muted">Aucun.</div>';
+    l.forEach(function (r) {
+      h += '<div class="row"><div>' + (g[0] === "sens" ? fmtDT(r.ts) : fmtD(r.ts)) + (r.site ? " – " + esc(r.site) : "") + (r.unplanned ? " (imprévu)" : "") + '</div><button class="sec small" onclick="editHist(\'' + g[0] + "','" + r.id + '\')">Modifier</button></div>';
+    });
+  });
+  h += '<button class="sec small" onclick="HALL=!HALL;render()">' + (HALL ? "Voir moins" : "Voir tout l'historique") + "</button></div>";
+  return h;
+}
 function renderPlus() {
-  var h = '<div class="card"><h3>📊 Ratios d\'insuline</h3><div class="muted">Historique des changements (la valeur affichée un jour = la dernière saisie à cette date).</div>';
+  var h = '<div class="card"><h3>Ratios d\'insuline</h3><div class="muted">Historique des changements (la valeur affichée un jour = la dernière saisie à cette date).</div>';
   var l = S.ins.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; });
   l.forEach(function (x) {
     var idx = S.ins.indexOf(x);
@@ -696,13 +813,18 @@ function renderPlus() {
   });
   h += '<button onclick="addIns()">+ Nouveaux ratios</button></div>';
 
-  h += '<div class="card"><h3>🤒 Maladies</h3>';
+  h += '<div class="card"><h3>Maladies</h3>';
   S.ill.map(function (x, i) { return { x: x, i: i }; }).sort(function (a, b) { return a.x.start < b.x.start ? 1 : -1; }).forEach(function (o) {
     h += '<div class="row"><div><b>' + esc(o.x.name) + "</b><br>" + fmtD(o.x.start) + (o.x.end ? " → " + fmtD(o.x.end) : " → en cours") + '</div><div><button class="sec small" onclick="editIll(' + o.i + ')">Modifier</button></div></div>';
   });
   h += '<button onclick="editIll(-1)">+ Maladie</button></div>';
 
-  h += '<div class="card"><h3>⚙️ Réglages des cycles</h3><button class="sec" onclick="cycleSettings()">Cycles et sites de pose</button></div>';
+  h += histCard();
+
+  h += '<div class="card"><h3>Réglages des cycles</h3><button class="sec" onclick="cycleSettings()">Cycles et sites de pose</button></div>';
+
+  var stTxt = syncOn() ? ("Activée. " + (SYNC.last ? "Dernière synchro : " + fmtDT(SYNC.last) : "Jamais synchronisé.")) : "Non configurée.";
+  h += '<div class="card"><h3>☁️ Synchronisation Google Drive</h3><div class="muted">Sauvegarde et synchro entre téléphones dans un dossier privé de ton Drive, chiffrées avec un mot de passe que Google ne connaît pas. Utilise le même compte Google et le même mot de passe sur les deux téléphones. Fonctionne uniquement avec la version en ligne (https).</div><div style="margin-top:6px">' + esc(stTxt) + (SYNC.msg ? "<br><b>" + esc(SYNC.msg) + "</b>" : "") + '</div><button onclick="syncSettings()">' + (syncOn() ? "Modifier la configuration" : "Configurer") + "</button>" + (syncOn() ? '<button class="sec" onclick="syncNow(true)">Synchroniser maintenant</button><button class="danger" onclick="syncOff()">Déconnecter</button>' : "") + "</div>";
 
   h += '<div class="card"><h3>🔒 Verrouillage</h3><div class="muted">Code demandé à l\'ouverture. Il empêche l\'accès à l\'appli mais ne chiffre pas les données stockées sur le téléphone ; le verrouillage de l\'écran du téléphone reste essentiel.</div><button onclick="setPin()">' + (S.pin ? "Changer / retirer le code" : "Définir un code") + "</button></div>";
 
@@ -711,10 +833,7 @@ function renderPlus() {
   h += '<input type="file" id="imp" accept=".json,.diab" style="display:none" onchange="importData(this)">';
   h += '<button class="sec" onclick="exportIcs()">Exporter les rappels vers l\'agenda (.ics)</button></div>';
 
-  var stTxt = syncOn() ? ("Activée. " + (SYNC.last ? "Dernière synchro : " + fmtDT(SYNC.last) : "Jamais synchronisé.")) : "Non configurée.";
-  h += '<div class="card"><h3>☁️ Synchronisation Google Drive</h3><div class="muted">Sauvegarde et synchro entre téléphones dans un dossier privé de ton Drive, chiffrées avec un mot de passe que Google ne connaît pas. Utilise le même compte Google et le même mot de passe sur les deux téléphones. Fonctionne uniquement avec la version en ligne (https).</div><div style="margin-top:6px">' + esc(stTxt) + (SYNC.msg ? "<br><b>" + esc(SYNC.msg) + "</b>" : "") + '</div><button onclick="syncSettings()">' + (syncOn() ? "Modifier la configuration" : "Configurer") + "</button>" + (syncOn() ? '<button class="sec" onclick="syncNow(true)">Synchroniser maintenant</button><button class="danger" onclick="syncOff()">Déconnecter</button>' : "") + "</div>";
-
-  h += '<div class="card"><h3>👧 Divers</h3><label>Prénom ou initiale (facultatif, évite le nom complet)</label><input value="' + esc(S.child) + '" onchange="S.child=this.value;save();render()"></div>';
+  h += '<div class="card"><h3>Divers</h3><label>Prénom ou initiale (facultatif, évite le nom complet)</label><input value="' + esc(S.child) + '" onchange="S.child=this.value;save();render()"></div>';
   $("#app").innerHTML = h;
 }
 function addIns() {
@@ -743,7 +862,7 @@ function editIll(i) {
     if (v.del && i >= 0) { S.ill.splice(i, 1); save(); return; }
     if (!v.name.trim() || !v.start) { alert("Nom et début requis"); return false; }
     var o = { name: v.name.trim(), start: v.start, end: v.end || null };
-    if (i >= 0) S.ill[i] = o; else S.ill.push(o);
+    if (i >= 0) { o.id = c.id; S.ill[i] = o; } else S.ill.push(o);
     save();
   });
 }
@@ -868,7 +987,7 @@ function icsDate(ts) { var d = new Date(ts); return d.getFullYear() + p2(d.getMo
 function exportIcs() {
   var ev = [], now = Date.now();
   var cd = cathDue();
-  if (cd) for (var i = 0; i < 10; i++) { var t = cd + i * S.cath.every * DAY; if (t > now) ev.push([t, "Changement de cathéter" + (i === 0 ? " (site : " + nextSite() + ")" : "")]); }
+  if (cd) for (var i = 0; i < 10; i++) { var t = addDays(cd, i * S.cath.every) + 9 * HOUR; if (t > now) ev.push([t, "Changement de cathéter" + (i === 0 ? " (site : " + nextSite() + ")" : "")]); }
   var em = sensorEmla(), pp = sensorPlanned(), se = sensorEnd();
   if (em && em > now) ev.push([em, "EMLA à mettre (capteur)"]);
   if (pp && pp > now) ev.push([pp, "Poser le nouveau capteur"]);
@@ -886,11 +1005,31 @@ function exportIcs() {
 }
 
 /* ---------- Synchronisation Google Drive ---------- */
-var LN = ["ins", "ill", "appts", "reminders", "memo", "checks", "deliv"];
+var LN = ["ins", "ill", "appts", "reminders", "memo", "checks", "deliv", "hc", "hr", "hs"];
 var SYNC = { cid: "", pass: "", last: 0, msg: "", busy: false, dirty: false, tok: null, exp: 0, salt: null, stateId: null, keys: {}, t: null };
-function lget(s, n) { return n === "deliv" ? ((s.stock && s.stock.deliv) || []) : (s[n] || []); }
-function lset(s, n, v) { if (n === "deliv") s.stock.deliv = v; else s[n] = v; }
+function lget(s, n) {
+  if (n === "deliv") return (s.stock && s.stock.deliv) || [];
+  if (n === "hc") return (s.cath && s.cath.hist) || [];
+  if (n === "hr") return (s.res && s.res.hist) || [];
+  if (n === "hs") return (s.sensor && s.sensor.hist) || [];
+  return s[n] || [];
+}
+function lset(s, n, v) {
+  if (n === "deliv") s.stock.deliv = v;
+  else if (n === "hc") s.cath.hist = v;
+  else if (n === "hr") s.res.hist = v;
+  else if (n === "hs") s.sensor.hist = v;
+  else s[n] = v;
+}
 function newId() { return "i" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+function idFor(n, r) {
+  if (n === "checks") return "chk-" + String(r.name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (n === "hc" || n === "hr" || n === "hs") return n + "-" + r.ts;
+  return newId();
+}
+function normIds(s) {
+  LN.forEach(function (n) { lget(s, n).forEach(function (r) { if (!r.id) { r.id = idFor(n, r); r.u = r.u || 0; } }); });
+}
 function hs(o) { return JSON.stringify(o, function (k, v) { return (k === "u" || k === "_h") ? undefined : v; }); }
 function cfgGet(s) {
   return { ce: s.cath.every, sites: s.cath.sites, re: s.res.every, sl: s.sensor.life, ld: s.sensor.lead, em: s.sensor.emla, ol: s.orkynLead, ah: s.stock.alertH, child: s.child };
@@ -907,7 +1046,7 @@ function stamp(init) {
     lget(S, n).forEach(function (r) {
       var h = hs(r);
       if (!r.id) {
-        r.id = n === "checks" ? "chk-" + String(r.name || "").toLowerCase().replace(/[^a-z0-9]/g, "") : newId();
+        r.id = idFor(n, r);
         r._h = h; r.u = now;
       } else if (r._h === undefined && init && r.u === 0) { r._h = h; }
       else if (r._h !== h) { r._h = h; r.u = now; }
@@ -947,13 +1086,12 @@ function unionHist(a, b, kf) {
   return r;
 }
 function mergeState(L, R) {
+  normIds(R);
   var o = JSON.parse(JSON.stringify(L)), t = {};
   [L.tomb || {}, R.tomb || {}].forEach(function (x) { for (var k in x) if (!(t[k] >= x[k])) t[k] = x[k]; });
   o.tomb = t;
   LN.forEach(function (n) { lset(o, n, mergeList(lget(L, n), lget(R, n), t)); });
-  o.cath.hist = unionHist(L.cath.hist, R.cath && R.cath.hist, function (h) { return h.ts + "|" + h.site; });
-  o.res.hist = unionHist(L.res.hist, R.res && R.res.hist, function (h) { return String(h.ts); });
-  o.sensor.hist = unionHist(L.sensor.hist, R.sensor && R.sensor.hist, function (h) { return String(h.ts); });
+  [o.cath.hist, o.res.hist, o.sensor.hist].forEach(sortHist);
   var dm = {};
   [L.days || {}, R.days || {}].forEach(function (src) {
     Object.keys(src).forEach(function (k) {
