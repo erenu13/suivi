@@ -1281,6 +1281,7 @@ function syncOff() {
 
 /* ---------- Démarrage ---------- */
 document.getElementById("modal").addEventListener("click", function (e) { if (e.target.id === "modal") closeModal(); });
+if ("serviceWorker" in navigator && location.protocol === "https:") { navigator.serviceWorker.register("sw.js").catch(function () {}); }
 stamp(true);
 syncCfgLoad();
 document.addEventListener("visibilitychange", function () {
